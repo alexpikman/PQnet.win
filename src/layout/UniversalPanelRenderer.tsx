@@ -21,7 +21,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const groups = workspace?.groups ?? [];
   const groupedIds = useMemo(() => new Set(groups.flatMap((group) => group.panelIds)), [groups]);
 
-  const definitionFor = (type: string) => { try { return getPanelDefinition(type); } catch { return { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } }; } };
+  const definitionFor = (type: string) => { try { return getPanelDefinition(type); } catch { return { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true }, placement: undefined }; } };
 
   const beginResize = (panel: PanelInstance, side: DockSide, event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -50,7 +50,9 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     if (!sourceId || sourceId === target.id) return;
     const source = panels.find((item) => item.id === sourceId);
     if (!source) return;
-    if (!definitionFor(source.type).capabilities.groupable || !definitionFor(target.type).capabilities.groupable) return;
+    const sourceDefinition = definitionFor(source.type);
+    if (!sourceDefinition.capabilities.groupable || !definitionFor(target.type).capabilities.groupable) return;
+    if (sourceDefinition.placement?.allowedDocks && !sourceDefinition.placement.allowedDocks.includes(target.dock)) return;
     if (target.groupId) addToGroup(target.groupId, sourceId);
     else createGroup(`${definitionFor(target.type).title} + ${definitionFor(source.type).title}`, [target.id, sourceId]);
     setDraggedPanel(null);
