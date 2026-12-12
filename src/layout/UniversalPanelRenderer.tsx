@@ -36,7 +36,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const dropToDock = (side: DockSide, event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const id = event.dataTransfer.getData('text/pqnet-panel');
-    if (id) movePanel(id, side);
+    if (id && panelRegistry.get(panels.find((panel) => panel.id === id)?.type ?? '')?.capabilities.movable) movePanel(id, side);
     setDraggedPanel(null);
   };
   const dropOnPanel = (target: PanelInstance, event: DragEvent<HTMLElement>) => {
@@ -46,6 +46,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     if (!sourceId || sourceId === target.id) return;
     const source = panels.find((item) => item.id === sourceId);
     if (!source) return;
+    if (!panelRegistry.get(source.type)?.capabilities.groupable || !panelRegistry.get(target.type)?.capabilities.groupable) return;
     if (target.groupId) addToGroup(target.groupId, sourceId);
     else createGroup(`${getPanelDefinition(target.type).title} + ${getPanelDefinition(source.type).title}`, [target.id, sourceId]);
     setDraggedPanel(null);
@@ -61,7 +62,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
       onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropOnPanel(panel, event)}>
       {collapsed ? <button className="universal-collapsed" title={`Развернуть ${title}`} onClick={() => togglePanel(panel.id)}><ChevronRight size={14}/><span>{title}</span></button> :
       <>
-        <header className="universal-panel-header" draggable onDragStart={(event) => { setDraggedPanel(panel.id); event.dataTransfer.setData('text/pqnet-panel', panel.id); event.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => setDraggedPanel(null)}>
+        <header className="universal-panel-header" draggable={definition.capabilities.movable} onDragStart={(event) => { if (!definition.capabilities.movable) { event.preventDefault(); return; } setDraggedPanel(panel.id); event.dataTransfer.setData('text/pqnet-panel', panel.id); event.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => setDraggedPanel(null)}>
           <div className="universal-panel-title"><span className="universal-panel-category">{definition.category}</span><b>{title}</b></div>
           <div className="universal-panel-actions">
             {definition.capabilities.collapsible && <button title="Свернуть" onClick={() => togglePanel(panel.id)}><ChevronDown size={14}/></button>}
