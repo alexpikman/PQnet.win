@@ -1,6 +1,6 @@
 import { useMemo, useState, type PointerEvent, type ReactNode, type DragEvent } from 'react';
 import { ChevronDown, ChevronRight, PanelLeftClose, PanelRightClose, Plus, X } from 'lucide-react';
-import { getPanelDefinition } from './panelRegistry';
+import { getPanelDefinition, panelRegistry } from './panelRegistry';
 import { useWorkspaceStore } from './workspaceStore';
 import type { DockSide, PanelGroup, PanelInstance } from './panelTypes';
 
@@ -51,8 +51,9 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     setDraggedPanel(null);
   };
 
+  const definitionFor = (type: string) => panelRegistry.get(type) ?? { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } };
   const renderPanelFrame = (panel: PanelInstance, side: DockSide, group?: PanelGroup) => {
-    const definition = getPanelDefinition(panel.type);
+    const definition = definitionFor(panel.type);
     const title = panel.title ?? definition.title;
     const collapsed = panel.collapsed;
     return <section key={panel.id} className={`universal-panel dock-${side} ${collapsed ? 'is-collapsed' : ''} ${draggedPanel === panel.id ? 'is-dragging' : ''}`}
@@ -70,7 +71,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
         {group && <div className="universal-panel-tabs" role="tablist">{group.panelIds.map((id) => {
           const tab = panels.find((item) => item.id === id);
           if (!tab) return null;
-          const tabDefinition = getPanelDefinition(tab.type);
+          const tabDefinition = definitionFor(tab.type);
           return <button key={id} role="tab" aria-selected={id === group.activePanelId} className={id === group.activePanelId ? 'active' : ''} onClick={() => activateGroupPanel(group.id, id)}>{tab.title ?? tabDefinition.title}</button>;
         })}</div>}
         <div className="universal-panel-content">{renderPanel(panel)}</div>
