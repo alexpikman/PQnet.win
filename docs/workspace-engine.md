@@ -2,13 +2,15 @@
 
 ## Architecture
 
-The workspace layer is independent from the content Core. It models the Studio shell and does not create or mutate site entities.
+The workspace layer models the Studio shell independently from the site content Core. The active workspace is the source of truth for the panel layout.
 
-- Panel Registry (src/layout/panelRegistry.ts) stores panel type definitions: title, category, default/minimum size and supported capabilities. Extensions register new definitions with registerPanel().
-- Panel Instances are concrete placements of registered types. Each instance has its own identity, dock, order, dimensions, visibility, collapse/pin state and settings.
-- Panel Groups model tabbed collections. A group owns ordered panel IDs and an active panel ID.
-- Workspaces are independent collections of panel instances and groups. The workspace store supports create, duplicate, rename, delete, switch and reset.
-- Persistence uses the versioned Zustand key pqnet-workspace-engine-v1 in local storage. This is browser-local persistence, not yet account/server synchronization.
+- **Panel Registry** (src/layout/panelRegistry.ts) stores panel type definitions: title, category, default/minimum size and capabilities. Extensions register renderer-backed definitions with registerPanel().
+- **Panel Instances** are concrete placements with an independent ID, dock, order, dimensions, collapse state, visibility and settings.
+- **Panel Groups** are tabbed collections. A group owns ordered panel IDs and an active panel ID. Dropping one compatible panel onto another creates a group.
+- **Workspaces** are independent panel/group configurations. The store supports create, duplicate, rename, delete, switch and reset.
+- **Universal Panel Renderer** (src/layout/UniversalPanelRenderer.tsx) consumes the active workspace and renders left, right, top, bottom and center docks. It handles panel drag-and-drop, resize, collapse, close and tab activation.
+- **Panel content rendering** is supplied by App through a type-to-content renderer. Structure and Inspector use the existing live Core data. Other registered built-ins currently render informative placeholders until their feature modules are implemented.
+- **Persistence** uses the versioned Zustand key pqnet-workspace-engine-v1 in localStorage. It is browser-local, not account/server synchronization.
 
 ## Built-in workspace presets
 
@@ -16,14 +18,12 @@ The workspace layer is independent from the content Core. It models the Studio s
 - Контент: Structure + Pages + Assets + Inspector.
 - Разработка: Components + Console + Inspector.
 
-## Store operations
-
-The useWorkspaceStore API supports panel creation/removal, docking, resizing, collapse, settings, group creation, joining/leaving groups, tab activation and workspace lifecycle operations.
-
 ## Extension contract
 
-A plugin or future administrator-defined panel type must register a PanelDefinition before an instance can be created. A panel renderer can then resolve the type through the registry. The registry currently contains built-in panel types; administrator-authored renderer code, permissions, server synchronization and cross-device sharing are later integration stages.
+A panel type is described by PanelDefinition. Its capabilities control whether it can be moved, resized, collapsed, closed or grouped. The registry and renderer fallback allow the Studio to remain usable if a persisted panel type is temporarily unavailable. Registering a new definition alone does not provide its functional content: a corresponding content renderer/module must also be connected.
 
-## Compatibility
+Administrator-authored panel schemas, permissions, server-side extension loading and cross-device workspace synchronization are future stages. Arbitrary executable code must not be accepted from the admin UI.
 
-The existing two-panel shell and useLayoutStore remain intact during migration. The new workspace store is introduced alongside it to avoid breaking the current Studio while the renderer is migrated to consume workspace definitions.
+## Compatibility and migration
+
+The Studio shell now renders from useWorkspaceStore. The earlier useLayoutStore remains in the repository as a legacy migration artifact but is no longer the active source of layout state. Existing browser data under the old pqnet-studio-layout-v1 key is not automatically converted into the new workspace model.
