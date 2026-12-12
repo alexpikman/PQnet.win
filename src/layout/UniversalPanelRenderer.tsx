@@ -32,7 +32,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const resizeMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!resizing) return;
     const horizontal = resizing.side === 'left' ? event.clientX - resizing.x : resizing.side === 'right' ? resizing.x - event.clientX : 0;
-    const vertical = resizing.side === 'top' ? event.clientY - resizing.y : resizing.side === 'bottom' ? resizing.y - event.clientY : 0;
+    const vertical = resizing.side === 'top' ? event.clientY - resizing.y : resizing.side === 'bottom' || resizing.side === 'center' ? resizing.y - event.clientY : 0;
     resizePanel(resizing.id, { width: resizing.width + horizontal, height: resizing.height + vertical });
   };
   const dropToDock = (side: DockSide, event: DragEvent<HTMLDivElement>) => {
