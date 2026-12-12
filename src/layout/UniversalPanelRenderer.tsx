@@ -1,6 +1,6 @@
 import { useMemo, useState, type PointerEvent, type ReactNode, type DragEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { panelRegistry } from './panelRegistry';
+import { getPanelDefinition } from './panelRegistry';
 import { useWorkspaceStore } from './workspaceStore';
 import type { DockSide, PanelGroup, PanelInstance } from './panelTypes';
 
@@ -21,7 +21,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const groups = workspace?.groups ?? [];
   const groupedIds = useMemo(() => new Set(groups.flatMap((group) => group.panelIds)), [groups]);
 
-  const definitionFor = (type: string) => panelRegistry.get(type) ?? { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } };
+  const definitionFor = (type: string) => { try { return getPanelDefinition(type); } catch { return { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } }; } };
 
   const beginResize = (panel: PanelInstance, side: DockSide, event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -38,7 +38,9 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const dropToDock = (side: DockSide, event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const id = event.dataTransfer.getData('text/pqnet-panel');
-    if (id && definitionFor(panels.find((panel) => panel.id === id)?.type ?? '').capabilities.movable) movePanel(id, side);
+    const source = panels.find((panel) => panel.id === id);
+    const sourceDefinition = source ? definitionFor(source.type) : null;
+    if (id && sourceDefinition?.capabilities.movable && (!sourceDefinition.placement?.allowedDocks || sourceDefinition.placement.allowedDocks.includes(side))) movePanel(id, side);
     setDraggedPanel(null);
   };
   const dropOnPanel = (target: PanelInstance, event: DragEvent<HTMLElement>) => {
