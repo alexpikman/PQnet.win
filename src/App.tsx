@@ -55,7 +55,7 @@ export default function App() {
             <section className="preview-features"><div><span>01 / CORE</span><h3>Единая основа.</h3><p>Общее ядро для управления всей цифровой инфраструктурой.</p></div><div><span>02 / FLEX</span><h3>Свободная структура.</h3><p>Создавайте и перестраивайте пространство под свои задачи.</p></div><div><span>03 / CONTROL</span><h3>Всё под контролем.</h3><p>Изменения, версии и публикации в одном рабочем контуре.</p></div></section><footer className="preview-footer">PQnet · DIGITAL ECOSYSTEM <span>BUILT AROUND ONE CORE</span></footer>
           </div>}
         </div><footer className="statusbar"><span><i/> Core online　/　{Object.keys(snapshot.entities).length} сущностей　/　{snapshot.revision} изменений</span><span>Схема валидна　·　RU　·　UTF-8</span></footer>
-      </>} renderPanel={renderPanel}/>
+      </main></>} renderPanel={renderPanel}/>
     {toast && <div className="toast"><Activity size={15}/>{toast}<button onClick={() => setToast('')}><X size={14}/></button></div>}
   </div>;
 }
