@@ -57,7 +57,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     const title = panel.title ?? definition.title;
     const collapsed = panel.collapsed;
     return <section key={panel.id} className={`universal-panel dock-${side} ${collapsed ? 'is-collapsed' : ''} ${draggedPanel === panel.id ? 'is-dragging' : ''}`}
-      style={side === 'left' || side === 'right' ? { width: collapsed ? 42 : panel.size.width } : { height: collapsed ? 38 : panel.size.height }}
+      style={side === 'left' || side === 'right' ? { width: collapsed ? 42 : panel.size.width } : { width: collapsed ? 42 : panel.size.width, height: collapsed ? 38 : panel.size.height }}
       onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropOnPanel(panel, event)}>
       {collapsed ? <button className="universal-collapsed" title={`Развернуть ${title}`} onClick={() => togglePanel(panel.id)}><ChevronRight size={14}/><span>{title}</span></button> :
       <>
