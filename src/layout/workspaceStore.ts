@@ -87,7 +87,12 @@ export const useWorkspaceStore = create<WorkspaceState>()(persist((set, get) => 
     if (selected.length < 2) throw new Error('A panel group requires at least two panels');
     const groupId = id('group');
     const group: PanelGroup = { id: groupId, title: title.trim() || 'Группа панелей', panelIds: selected, activePanelId: selected[0], dock: workspace.panels.find((panel) => panel.id === selected[0])?.dock ?? 'center', order: workspace.groups.length };
-    set((state) => ({ workspaces: state.workspaces.map((item) => item.id === state.activeWorkspaceId ? { ...item, panels: item.panels.map((panel) => selected.includes(panel.id) ? { ...panel, groupId, dock: group.dock } : panel), groups: [...item.groups.filter((existing) => !selected.some((panelId) => existing.panelIds.includes(panelId))), group], updatedAt: now() } : item) }));
+    set((state) => ({ workspaces: state.workspaces.map((item) => {
+      if (item.id !== state.activeWorkspaceId) return item;
+      const remainingGroups = item.groups.map((existing) => ({ ...existing, panelIds: existing.panelIds.filter((panelId) => !selected.includes(panelId)) })).filter((existing) => existing.panelIds.length > 1);
+      const survivingIds = new Set(remainingGroups.flatMap((existing) => existing.panelIds));
+      return { ...item, panels: item.panels.map((panel) => selected.includes(panel.id) ? { ...panel, groupId, dock: group.dock } : { ...panel, groupId: survivingIds.has(panel.id) ? panel.groupId : null }), groups: [...remainingGroups, group], updatedAt: now() };
+    }) }));
     return groupId;
   },
   addToGroup: (groupId, panelId) => set((state) => ({ workspaces: state.workspaces.map((workspace) => {
