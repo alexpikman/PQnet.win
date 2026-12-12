@@ -5,12 +5,15 @@ import type { Entity, EntityType } from './core/model';
 import WorkspaceSwitcher from './layout/WorkspaceSwitcher';
 import UniversalPanelRenderer from './layout/UniversalPanelRenderer';
 import type { PanelInstance } from './layout/panelTypes';
+import { getPanelDefinition } from './layout/panelRegistry';
+import { useWorkspaceStore } from './layout/workspaceStore';
 
 const labels: Record<EntityType, string> = { site: 'Сайт', menu: 'Меню', section: 'Раздел', page: 'Страница', block: 'Блок', button: 'Кнопка', link: 'Ссылка' };
 const icons: Record<EntityType, typeof Globe2> = { site: Globe2, menu: Menu, section: Layers3, page: FileText, block: Blocks, button: Blocks, link: Link2 };
 
 export default function App() {
   const { snapshot, selectedId, select, renameSelected, addPage } = useCoreStore();
+  const updatePanelSettings = useWorkspaceStore((state) => state.updatePanelSettings);
   const [mode, setMode] = useState<'edit' | 'preview' | 'structure'>('edit');
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState('');
@@ -36,6 +39,36 @@ export default function App() {
       <div className="inspector-section"><div className="section-title">ИДЕНТИФИКАЦИЯ</div><div className="code-field">{selected.id}</div>{typeof selected.properties.path === 'string' && <><label>URL страницы</label><div className="readonly-field">{selected.properties.path}</div></>}</div></> : <p className="empty-inspector">Выберите элемент в структуре</p>}
       <div className="inspector-bottom"><button onClick={() => notify('Расширенные настройки появятся на следующем этапе')}><Settings2 size={15}/> Дополнительные настройки</button></div>
     </>;
+    const customDefinition = (() => { try { return getPanelDefinition(panel.type); } catch { return null; } })();
+    if (customDefinition?.custom) {
+      const entities = Object.values(snapshot.entities);
+      const records: Array<{ id: string; name: string; detail: string }> =
+        customDefinition.dataSource === 'core.pages'
+          ? entities.filter((item) => item.type === 'page').map((item) => ({ id: item.id, name: item.name, detail: 'Страница' }))
+          : customDefinition.dataSource === 'workspace.panels'
+            ? (useWorkspaceStore.getState().workspaces.find((item) => item.id === useWorkspaceStore.getState().activeWorkspaceId)?.panels ?? []).map((item) => ({ id: item.id, name: item.title ?? getPanelDefinition(item.type).title, detail: item.dock.toUpperCase() }))
+            : customDefinition.dataSource === 'system.status'
+              ? [{ id: 'core', name: 'PQnet Core', detail: 'ONLINE' }, { id: 'workspace', name: 'Workspace Engine', detail: 'ONLINE' }, { id: 'renderer', name: 'Universal Renderer', detail: 'ONLINE' }]
+              : entities.map((item) => ({ id: item.id, name: item.name, detail: labels[item.type] }));
+      const limitValue = panel.settings.limit ?? customDefinition.parameters?.find((item) => item.key === 'limit')?.defaultValue ?? 10;
+      const visibleRecords = records.slice(0, Math.max(1, Number(limitValue) || 10));
+      const runAction = (handler: string, record?: { id: string }) => {
+        if (handler === 'select-entity' && record && snapshot.entities[record.id]) select(record.id);
+        else if (handler === 'create-page') addPage();
+        else if (handler === 'refresh') notify('Данные панели обновлены');
+      };
+      return <div className="custom-panel-content">
+        {customDefinition.parameters?.length ? <div className="custom-panel-settings">{customDefinition.parameters.map((parameter) => <label key={parameter.key}>{parameter.label}
+          {parameter.type === 'boolean' ? <input type="checkbox" checked={Boolean(panel.settings[parameter.key] ?? parameter.defaultValue ?? false)} onChange={(event) => updatePanelSettings(panel.id, { [parameter.key]: event.target.checked })}/> :
+          parameter.type === 'select' ? <select value={String(panel.settings[parameter.key] ?? parameter.defaultValue ?? parameter.options?.[0] ?? '')} onChange={(event) => updatePanelSettings(panel.id, { [parameter.key]: event.target.value })}>{(parameter.options ?? []).map(option => <option key={option} value={option}>{option}</option>)}</select> :
+          <input type={parameter.type === 'number' ? 'number' : 'text'} value={String(panel.settings[parameter.key] ?? parameter.defaultValue ?? '')} onChange={(event) => updatePanelSettings(panel.id, { [parameter.key]: parameter.type === 'number' ? Number(event.target.value) : event.target.value })}/>}
+        </label>)}</div> : null}
+        {customDefinition.display === 'count' ? <div className="custom-panel-count"><b>{records.length}</b><span>записей в источнике</span></div> :
+          <div className={customDefinition.display === 'cards' ? 'custom-panel-records cards' : 'custom-panel-records'}>{visibleRecords.map(record => <div className="custom-panel-record" key={record.id}><div><b>{record.name}</b><small>{record.detail}</small></div>{customDefinition.actions?.some(action => action.handler === 'select-entity') && snapshot.entities[record.id] ? <button onClick={() => runAction('select-entity', record)}>Открыть</button> : null}</div>)}
+          {!visibleRecords.length && <p className="custom-panel-empty">Источник пока не содержит записей.</p>}</div>}
+        {customDefinition.actions?.length ? <div className="custom-panel-actions">{customDefinition.actions.map(action => <button key={action.id} onClick={() => runAction(action.handler)}>{action.label}</button>)}</div> : null}
+      </div>;
+    }
     const definition = panel.type;
     const descriptions: Record<string, string> = { pages: 'Быстрый доступ к страницам проекта', assets: 'Здесь будет медиатека изображений и файлов', components: 'Каталог доступных компонентов интерфейса', activity: 'История действий и события системы', console: 'Системные сообщения и диагностика' };
     const Icon = panel.type === 'assets' ? BookOpen : panel.type === 'console' ? Code2 : panel.type === 'activity' ? Activity : Blocks;
