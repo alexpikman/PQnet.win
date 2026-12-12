@@ -84,7 +84,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(persist((set, get) => 
     const workspace = get().workspaces.find((item) => item.id === get().activeWorkspaceId);
     if (!workspace) throw new Error('Workspace not found');
     const definition = getPanelDefinition(type);
-    if (definition.singleton && workspace.panels.some((panel) => panel.type === type)) throw new Error('This panel type can only be added once');
+    if (definition.placement?.allowedDocks?.length && !definition.placement.allowedDocks.includes(dock)) throw new Error('Эта панель запрещена в выбранной зоне размещения');
+    if ((definition.singleton || definition.placement?.singleton) && workspace.panels.some((panel) => panel.type === type)) throw new Error('Этот тип панели можно добавить только один раз');
     const panel = createPanel(type, dock, workspace.panels.length);
     set((state) => ({ workspaces: state.workspaces.map((item) => item.id === state.activeWorkspaceId ? { ...item, panels: [...item.panels, panel], updatedAt: now() } : item) }));
     return panel.id;
