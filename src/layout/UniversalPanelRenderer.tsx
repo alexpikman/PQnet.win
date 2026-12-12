@@ -5,7 +5,6 @@ import { useWorkspaceStore } from './workspaceStore';
 import type { DockSide, PanelGroup, PanelInstance } from './panelTypes';
 
 type Props = { center: ReactNode; renderPanel: (panel: PanelInstance) => ReactNode };
-const dockSides: DockSide[] = ['left', 'right', 'top', 'bottom', 'center'];
 
 export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const workspace = useWorkspaceStore((state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId));
@@ -52,7 +51,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     setDraggedPanel(null);
   };
 
-  const renderPanel = (panel: PanelInstance, side: DockSide, group?: PanelGroup) => {
+  const renderPanelFrame = (panel: PanelInstance, side: DockSide, group?: PanelGroup) => {
     const definition = getPanelDefinition(panel.type);
     const title = panel.title ?? definition.title;
     const collapsed = panel.collapsed;
@@ -75,7 +74,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
           return <button key={id} role="tab" aria-selected={id === group.activePanelId} className={id === group.activePanelId ? 'active' : ''} onClick={() => activateGroupPanel(group.id, id)}>{tab.title ?? tabDefinition.title}</button>;
         })}</div>}
         <div className="universal-panel-content">{renderPanel(panel)}</div>
-        {definition.capabilities.resizable && <div className={`universal-resize ${side === 'left' || side === 'right' ? 'resize-x' : 'resize-y'}`} onPointerDown={(event) => beginResize(panel, side, event)} onPointerMove={resizeMove} onPointerUp={() => setResizing(null)} onPointerCancel={() => setResizing(null)}/>}
+        {definition.capabilities.resizable && <div className={`universal-resize ${side === 'left' || side === 'right' ? 'resize-x' : 'resize-y'}`} onPointerDown={(event) => beginResize(panel, side, event)} onPointerUp={() => setResizing(null)} onPointerCancel={() => setResizing(null)}/>}
       </>}
     </section>;
   };
@@ -87,17 +86,17 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
       const active = panels.find((panel) => panel.id === group.activePanelId) ?? panels.find((panel) => group.panelIds.includes(panel.id));
       if (!active) continue;
       group.panelIds.forEach((id) => used.add(id));
-      items.push(renderPanel(active, side, group));
+      items.push(renderPanelFrame(active, side, group));
     }
     for (const panel of panels.filter((item) => item.dock === side && !groupedIds.has(item.id) && !used.has(item.id)).sort((a,b) => a.order-b.order)) {
-      items.push(renderPanel(panel, side));
+      items.push(renderPanelFrame(panel, side));
     }
     return <div key={side} className={`universal-dock dock-region-${side}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropToDock(side, event)}>{items}</div>;
   };
 
   return <div className="universal-workspace" onPointerMove={resizeMove} onPointerUp={() => setResizing(null)} onPointerCancel={() => setResizing(null)}>
     {region('left')}
-    <div className="universal-center-column">{region('top')}<div className="universal-center-content" onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropToDock('center', event)}>{center}</div>{region('bottom')}</div>
+    <div className="universal-center-column">{region('top')}{region('center')}<div className="universal-center-content" onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropToDock('center', event)}>{center}</div>{region('bottom')}</div>
     {region('right')}
   </div>;
 }
