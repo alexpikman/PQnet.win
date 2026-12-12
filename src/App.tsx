@@ -3,6 +3,7 @@ import { Activity, ArrowRight, Bell, Blocks, BookOpen, ChevronDown, ChevronRight
 import { useCoreStore } from './core/store';
 import type { Entity, EntityType } from './core/model';
 import { useLayoutStore, type PanelId } from './layout/layoutStore';
+import WorkspaceSwitcher from './layout/WorkspaceSwitcher';
 
 const labels: Record<EntityType, string> = { site: 'Сайт', menu: 'Меню', section: 'Раздел', page: 'Страница', block: 'Блок', button: 'Кнопка', link: 'Ссылка' };
 const icons: Record<EntityType, typeof Globe2> = { site: Globe2, menu: Menu, section: Layers3, page: FileText, block: Blocks, button: Blocks, link: Link2 };
@@ -47,7 +48,7 @@ export default function App() {
     return <div key={entity.id}><button className={`tree-row ${selectedId === entity.id ? 'selected' : ''}`} style={{ paddingLeft: 12 + depth * 15 }} onClick={() => select(entity.id)}><span className="tree-chevron">{entity.childIds.length ? <ChevronDown size={13}/> : null}</span><Icon size={15}/><span className="tree-name">{entity.name}</span>{entity.type === 'page' && <i className="tree-dot"/>}</button>{entity.childIds.map((id) => snapshot.entities[id] && tree(snapshot.entities[id], depth + 1))}</div>;
   };
   return <div className="app-shell">
-    <header className="topbar"><div className="brand-area"><div className="brand-mark"><span/></div><div className="brand-name">PQ<span>net</span><small>STUDIO</small></div><div className="top-divider"/><div className="project-switch"><span className="project-icon"><Globe2 size={15}/></span><span><b>PQnet Portal</b><small>Рабочее пространство</small></span><ChevronDown size={14}/></div></div>
+    <header className="topbar"><div className="brand-area"><div className="brand-mark"><span/></div><div className="brand-name">PQ<span>net</span><small>STUDIO</small></div><div className="top-divider"/><div className="project-switch"><span className="project-icon"><Globe2 size={15}/></span><span><b>PQnet Portal</b><small>Проект</small></span><ChevronDown size={14}/></div><WorkspaceSwitcher/></div>
       <div className="save-state"><i className="pulse-dot"/> Все изменения сохранены <span className="revision">REV. {String(snapshot.revision).padStart(3, '0')}</span></div>
       <div className="top-actions"><button className="icon-button"><Undo2 size={17}/></button><button className="icon-button"><Redo2 size={17}/></button><span className="top-divider"/><button className="icon-button"><Bell size={17}/></button><span className="avatar">AP</span><button className="publish-button" onClick={() => notify('Публикация будет подключена на следующем этапе')}><Rocket size={15}/> Опубликовать <ChevronDown size={13}/></button></div>
     </header>
