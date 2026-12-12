@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Activity, ArrowRight, Bell, Blocks, BookOpen, ChevronDown, ChevronRight, Code2, Eye, FileText, Globe2, Layers3, Link2, Menu, PanelLeftClose, PanelRightClose, Plus, Rocket, Search, Settings2, ShieldCheck, Sparkles, Undo2, Redo2, Workflow, X } from 'lucide-react';
 import { useCoreStore } from './core/store';
 import type { Entity, EntityType } from './core/model';
@@ -16,7 +16,7 @@ export default function App() {
   const selected = snapshot.entities[selectedId];
   const matches = useMemo(() => Object.values(snapshot.entities).filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [snapshot, query]);
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2200); };
-  const tree = (entity: Entity, depth = 0): React.ReactNode => {
+  const tree = (entity: Entity, depth = 0): ReactNode => {
     const Icon = icons[entity.type];
     return <div key={entity.id}><button className={`tree-row ${selectedId === entity.id ? 'selected' : ''}`} style={{ paddingLeft: 12 + depth * 15 }} onClick={() => select(entity.id)}><span className="tree-chevron">{entity.childIds.length ? <ChevronDown size={13}/> : null}</span><Icon size={15}/><span className="tree-name">{entity.name}</span>{entity.type === 'page' && <i className="tree-dot"/>}</button>{entity.childIds.map((id) => snapshot.entities[id] && tree(snapshot.entities[id], depth + 1))}</div>;
   };
