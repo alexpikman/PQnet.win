@@ -1,6 +1,6 @@
 import { useMemo, useState, type PointerEvent, type ReactNode, type DragEvent } from 'react';
-import { ChevronDown, ChevronRight, PanelLeftClose, PanelRightClose, Plus, X } from 'lucide-react';
-import { getPanelDefinition, panelRegistry } from './panelRegistry';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import { panelRegistry } from './panelRegistry';
 import { useWorkspaceStore } from './workspaceStore';
 import type { DockSide, PanelGroup, PanelInstance } from './panelTypes';
 
