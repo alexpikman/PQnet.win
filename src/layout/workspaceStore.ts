@@ -100,7 +100,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(persist((set, get) => 
     const groups = workspace.groups.map((group) => ({ ...group, panelIds: group.panelIds.filter((item) => item !== panelId) }));
     return { ...workspace, ...normalizeMembership(panels, groups), updatedAt: now() };
   }) })),
-  resizePanel: (panelId, size) => set((state) => ({ workspaces: state.workspaces.map((workspace) => workspace.id === state.activeWorkspaceId ? { ...workspace, panels: workspace.panels.map((panel) => panel.id === panelId ? { ...panel, size: { width: Math.max(160, Math.min(1200, Math.round(size.width))), height: Math.max(120, Math.min(1200, Math.round(size.height))) } } : panel), updatedAt: now() } : workspace) })),
+  resizePanel: (panelId, size) => set((state) => ({ workspaces: state.workspaces.map((workspace) => workspace.id === state.activeWorkspaceId ? { ...workspace, panels: workspace.panels.map((panel) => {
+    if (panel.id !== panelId) return panel;
+    const minimum = getPanelDefinition(panel.type).minSize ?? { width: 160, height: 120 };
+    return { ...panel, size: { width: Math.max(minimum.width, Math.min(1200, Math.round(size.width))), height: Math.max(minimum.height, Math.min(1200, Math.round(size.height))) } };
+  }), updatedAt: now() } : workspace) })),
   togglePanel: (panelId) => set((state) => ({ workspaces: state.workspaces.map((workspace) => workspace.id === state.activeWorkspaceId ? { ...workspace, panels: workspace.panels.map((panel) => panel.id === panelId ? { ...panel, collapsed: !panel.collapsed } : panel), updatedAt: now() } : workspace) })),
   createGroup: (title, panelIds) => {
     const workspace = get().workspaces.find((item) => item.id === get().activeWorkspaceId);
