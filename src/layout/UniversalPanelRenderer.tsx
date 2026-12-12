@@ -21,6 +21,8 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const groups = workspace?.groups ?? [];
   const groupedIds = useMemo(() => new Set(groups.flatMap((group) => group.panelIds)), [groups]);
 
+  const definitionFor = (type: string) => panelRegistry.get(type) ?? { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } };
+
   const beginResize = (panel: PanelInstance, side: DockSide, event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -36,7 +38,7 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
   const dropToDock = (side: DockSide, event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const id = event.dataTransfer.getData('text/pqnet-panel');
-    if (id && panelRegistry.get(panels.find((panel) => panel.id === id)?.type ?? '')?.capabilities.movable) movePanel(id, side);
+    if (id && definitionFor(panels.find((panel) => panel.id === id)?.type ?? '').capabilities.movable) movePanel(id, side);
     setDraggedPanel(null);
   };
   const dropOnPanel = (target: PanelInstance, event: DragEvent<HTMLElement>) => {
@@ -46,13 +48,12 @@ export default function UniversalPanelRenderer({ center, renderPanel }: Props) {
     if (!sourceId || sourceId === target.id) return;
     const source = panels.find((item) => item.id === sourceId);
     if (!source) return;
-    if (!panelRegistry.get(source.type)?.capabilities.groupable || !panelRegistry.get(target.type)?.capabilities.groupable) return;
+    if (!definitionFor(source.type).capabilities.groupable || !definitionFor(target.type).capabilities.groupable) return;
     if (target.groupId) addToGroup(target.groupId, sourceId);
-    else createGroup(`${getPanelDefinition(target.type).title} + ${getPanelDefinition(source.type).title}`, [target.id, sourceId]);
+    else createGroup(`${definitionFor(target.type).title} + ${definitionFor(source.type).title}`, [target.id, sourceId]);
     setDraggedPanel(null);
   };
 
-  const definitionFor = (type: string) => panelRegistry.get(type) ?? { type, title: type, description: 'Панель не зарегистрирована в текущей сборке', icon: 'panel', category: 'Расширение', defaultSize: { width: 300, height: 300 }, capabilities: { movable: true, resizable: true, collapsible: true, closable: true, groupable: true } };
   const renderPanelFrame = (panel: PanelInstance, side: DockSide, group?: PanelGroup) => {
     const definition = definitionFor(panel.type);
     const title = panel.title ?? definition.title;
