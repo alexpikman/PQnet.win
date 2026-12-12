@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Copy,
@@ -24,6 +26,8 @@ export default function InspectorPanel() {
   const reorderEntity = useCoreStore((s) => s.reorderEntity);
   const changeEntityType = useCoreStore((s) => s.changeEntityType);
   const duplicateEntity = useCoreStore((s) => s.duplicateEntity);
+  const archiveEntity = useCoreStore((s) => s.archiveEntity);
+  const restoreEntity = useCoreStore((s) => s.restoreEntity);
   const deleteEntity = useCoreStore((s) => s.deleteEntity);
   const createEntity = useCoreStore((s) => s.createEntity);
 
@@ -38,7 +42,7 @@ export default function InspectorPanel() {
   const linkableEntities = useMemo(
     () =>
       Object.values(snapshot.entities).filter(
-        (e) => e.type === 'page' || e.type === 'section',
+        (e) => (e.type === 'page' || e.type === 'section') && e.status !== 'archived',
       ),
     [snapshot.entities],
   );
@@ -48,6 +52,7 @@ export default function InspectorPanel() {
     return Object.values(snapshot.entities).filter(
       (candidate) =>
         candidate.id !== selected.id &&
+        candidate.status !== 'archived' &&
         canAttachChild(candidate.type, selected.type).ok,
     );
   }, [snapshot.entities, selected]);
@@ -70,6 +75,7 @@ export default function InspectorPanel() {
   }
 
   const isRoot = snapshot.rootIds.includes(selected.id);
+  const isArchived = selected.status === 'archived';
 
   return (
     <div className="panel-inner-col">
@@ -102,9 +108,17 @@ export default function InspectorPanel() {
           <Copy size={13} />
         </button>
         {!isRoot && (
-          <button title="Удалить" className="danger-icon-btn" onClick={() => deleteEntity(selected.id)}>
-            <Trash2 size={13} />
-          </button>
+          <>
+            <button
+              title={isArchived ? 'Восстановить из архива' : 'Архивировать'}
+              onClick={() => (isArchived ? restoreEntity(selected.id) : archiveEntity(selected.id))}
+            >
+              {isArchived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+            </button>
+            <button title="Удалить" className="danger-icon-btn" onClick={() => deleteEntity(selected.id)}>
+              <Trash2 size={13} />
+            </button>
+          </>
         )}
       </div>
 
@@ -249,7 +263,10 @@ export default function InspectorPanel() {
             }
             return (
               <div key={field.key}>
-                <label>{field.label}</label>
+                <label>
+                  {field.label}
+                  {field.required ? ' *' : ''}
+                </label>
                 <input
                   className="property-input"
                   type={field.type === 'number' ? 'number' : 'text'}
@@ -265,7 +282,7 @@ export default function InspectorPanel() {
           })}
         </div>
 
-        {creatableChildren.length > 0 && (
+        {creatableChildren.length > 0 && !isArchived && (
           <div className="inspector-section">
             <div className="section-title">Быстрое добавление внутрь</div>
             <div className="inspector-child-chips">
@@ -279,10 +296,16 @@ export default function InspectorPanel() {
         )}
 
         <div className="inspector-section">
-          <div className="section-title">Состояние и метаданные</div>
+          <div className="section-title">Жизненный цикл и метаданные</div>
           <div className="property-row">
             <span>Статус</span>
-            <b>{selected.status === 'published' ? 'Опубликовано' : 'Черновик'}</b>
+            <b>
+              {selected.status === 'published'
+                ? 'Опубликовано'
+                : selected.status === 'archived'
+                  ? 'В архиве'
+                  : 'Черновик'}
+            </b>
           </div>
           <div className="property-row">
             <span>Видимость</span>

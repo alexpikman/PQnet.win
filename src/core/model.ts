@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export type BuiltinEntityType = 'site' | 'menu' | 'section' | 'page' | 'block' | 'button' | 'link';
 export type EntityType = BuiltinEntityType | (string & {});
+export type EntityLifecycleStatus = 'draft' | 'published' | 'archived';
 
 export const EntitySchema = z.object({
   id: z.string().min(1),
@@ -11,7 +12,7 @@ export const EntitySchema = z.object({
   childIds: z.array(z.string()).default([]),
   properties: z.record(z.unknown()).default({}),
   visible: z.boolean().default(true),
-  status: z.enum(['draft', 'published']).default('draft'),
+  status: z.enum(['draft', 'published', 'archived']).default('draft'),
   version: z.number().int().positive().default(1),
 });
 
@@ -34,6 +35,8 @@ export type CoreCommand =
   | { type: 'entity.changeType'; entityId: string; targetType: string }
   | { type: 'entity.create'; entity: Entity; index?: number }
   | { type: 'entity.duplicate'; entityId: string; newId: string }
+  | { type: 'entity.archive'; entityId: string }
+  | { type: 'entity.restore'; entityId: string }
   | { type: 'entity.delete'; entityId: string };
 
 export function createInitialSnapshot(): CoreSnapshot {
@@ -152,7 +155,8 @@ export function createInitialSnapshot(): CoreSnapshot {
         variant: 'hero',
         kicker: 'Единая цифровая среда',
         title: 'Всё начинается с одного ядра.',
-        subtitle: 'PQnet объединяет инструменты, сервисы и цифровые продукты в единую гибкую экосистему без жёстких шаблонов.',
+        subtitle:
+          'PQnet объединяет инструменты, сервисы и цифровые продукты в единую гибкую экосистему без жёстких шаблонов.',
         surface: 'contrast',
       },
       visible: true,
@@ -169,7 +173,8 @@ export function createInitialSnapshot(): CoreSnapshot {
         variant: 'features',
         kicker: 'Три опоры архитектуры',
         title: 'Единая основа, свободная структура и полный контроль',
-        subtitle: '01. Единое ядро для всей цифровой инфраструктуры · 02. Динамическая перестройка без правки кода · 03. Версии, предпросмотр и безопасный откат',
+        subtitle:
+          '01. Единое ядро для всей цифровой инфраструктуры · 02. Динамическая перестройка без правки кода · 03. Версии, предпросмотр и безопасный откат',
         surface: 'pearl',
       },
       visible: true,
@@ -287,6 +292,13 @@ export function createInitialSnapshot(): CoreSnapshot {
   };
 }
 
+function markEntityDirty(entity: Entity): void {
+  entity.version += 1;
+  if (entity.status === 'published') {
+    entity.status = 'draft';
+  }
+}
+
 function cloneSubtree(
   entities: Record<string, Entity>,
   sourceId: string,
@@ -321,27 +333,44 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
       const entity = entities[command.entityId];
       if (!entity) throw new Error('Сущность не найдена');
       entity.name = command.name.trim() || entity.name;
-      entity.version += 1;
+      markEntityDirty(entity);
       break;
     }
     case 'entity.update': {
       const entity = entities[command.entityId];
       if (!entity) throw new Error('Сущность не найдена');
       entity.properties = { ...entity.properties, ...command.properties };
-      entity.version += 1;
+      markEntityDirty(entity);
       break;
     }
     case 'entity.toggleVisibility': {
       const entity = entities[command.entityId];
       if (!entity) throw new Error('Сущность не найдена');
       entity.visible = entity.visible === false ? true : false;
-      entity.version += 1;
+      markEntityDirty(entity);
       break;
     }
     case 'entity.changeType': {
       const entity = entities[command.entityId];
       if (!entity) throw new Error('Сущность не найдена');
       entity.type = command.targetType;
+      markEntityDirty(entity);
+      break;
+    }
+    case 'entity.archive': {
+      const entity = entities[command.entityId];
+      if (!entity) throw new Error('Сущность не найдена');
+      if (roots.includes(entity.id)) throw new Error('Нельзя архивировать корневой сайт');
+      entity.status = 'archived';
+      entity.visible = false;
+      entity.version += 1;
+      break;
+    }
+    case 'entity.restore': {
+      const entity = entities[command.entityId];
+      if (!entity) throw new Error('Сущность не найдена');
+      entity.status = 'draft';
+      entity.visible = true;
       entity.version += 1;
       break;
     }
@@ -349,6 +378,7 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
       if (entities[command.entity.id]) throw new Error('Сущность с таким ID уже существует');
       entities[command.entity.id] = {
         ...command.entity,
+        status: 'draft',
         visible: command.entity.visible ?? true,
       };
       if (command.entity.parentId) {
@@ -361,7 +391,7 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
           nextChildren.push(command.entity.id);
         }
         parent.childIds = nextChildren;
-        parent.version += 1;
+        markEntityDirty(parent);
       } else {
         roots.push(command.entity.id);
       }
@@ -377,7 +407,7 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
         const next = [...parent.childIds];
         next.splice(idx >= 0 ? idx + 1 : next.length, 0, createdId);
         parent.childIds = next;
-        parent.version += 1;
+        markEntityDirty(parent);
       } else {
         roots.push(createdId);
       }
@@ -394,8 +424,9 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
       };
       remove(command.entityId);
       if (target.parentId && entities[target.parentId]) {
-        entities[target.parentId].childIds = entities[target.parentId].childIds.filter((id) => id !== command.entityId);
-        entities[target.parentId].version += 1;
+        const parent = entities[target.parentId];
+        parent.childIds = parent.childIds.filter((id) => id !== command.entityId);
+        markEntityDirty(parent);
       }
       const rootIdx = roots.indexOf(command.entityId);
       if (rootIdx >= 0) roots.splice(rootIdx, 1);
@@ -414,10 +445,11 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
       updated.splice(nextIdx, 0, moved);
       if (entity.parentId && entities[entity.parentId]) {
         entities[entity.parentId].childIds = updated;
-        entities[entity.parentId].version += 1;
+        markEntityDirty(entities[entity.parentId]);
       } else {
         roots.splice(0, roots.length, ...updated);
       }
+      markEntityDirty(entity);
       break;
     }
     case 'entity.move': {
@@ -432,14 +464,15 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
         throw new Error('Целевой родитель не найден');
       }
       if (entity.parentId && entities[entity.parentId]) {
-        entities[entity.parentId].childIds = entities[entity.parentId].childIds.filter((id) => id !== entity.id);
-        entities[entity.parentId].version += 1;
+        const oldParent = entities[entity.parentId];
+        oldParent.childIds = oldParent.childIds.filter((id) => id !== entity.id);
+        markEntityDirty(oldParent);
       }
       const oldRootIdx = roots.indexOf(entity.id);
       if (oldRootIdx >= 0) roots.splice(oldRootIdx, 1);
 
       entity.parentId = command.parentId;
-      entity.version += 1;
+      markEntityDirty(entity);
       if (command.parentId) {
         const dest = entities[command.parentId];
         const next = [...dest.childIds];
@@ -449,7 +482,7 @@ export function applyCommand(snapshot: CoreSnapshot, command: CoreCommand): Core
           next.push(entity.id);
         }
         dest.childIds = next;
-        dest.version += 1;
+        markEntityDirty(dest);
       } else {
         roots.push(entity.id);
       }

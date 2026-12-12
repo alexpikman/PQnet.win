@@ -103,7 +103,7 @@ export default function StructurePanel({ onOpenExtensions }: Props) {
         <div
           className={`tree-row-wrap ${isSelected ? 'selected' : ''} ${dropTargetId === entity.id ? 'drop-target' : ''} ${
             entity.visible === false ? 'is-hidden-entity' : ''
-          }`}
+          } ${entity.status === 'archived' ? 'is-archived-entity' : ''}`}
           style={{ paddingLeft: 10 + depth * 14 }}
           draggable={!snapshot.rootIds.includes(entity.id)}
           onDragStart={(e) => {
@@ -136,6 +136,7 @@ export default function StructurePanel({ onOpenExtensions }: Props) {
           </button>
           <Icon size={14} className="tree-type-icon" />
           <span className="tree-name">{entity.name}</span>
+          {entity.status === 'archived' && <small className="tree-match-type">архив</small>}
           {entity.visible === false && <EyeOff size={12} className="tree-muted-icon" />}
           {isSelected && (
             <div className="tree-row-actions" onClick={(e) => e.stopPropagation()}>

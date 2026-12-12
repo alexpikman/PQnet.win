@@ -2,18 +2,21 @@
 
 ## Принятые принципы
 - **Panels: HYBRID.** Независимая гибридная система панелей с перемещением, изменением размеров, сворачиванием, группировкой во вкладки и управлением рабочими пространствами.
-- **Entity Model: TYPED.** Типизированная модель сущностей с общими контрактами, динамической схемой полей из `EntityRegistry` и связями по устойчивым ID.
+- **Entity Model: TYPED.** Типизированная модель сущностей с общими контрактами, динамической схемой полей из `EntityRegistry`, жизненным циклом (`draft`, `published`, `archived`) и связями по устойчивым ID.
 - **Reorganization: DYNAMIC.** Динамическая перестройка иерархии, порядка, типов и рабочих пространств через команды с проверкой совместимости, версионированием, сравнением и откатом.
 
 ## Подсистемы ядра (`src/core/`)
-1. **Core Model & Structure Engine (`model.ts`, `store.ts`)**: команды создания, переименования, обновления свойств, переключения видимости, перемещения, изменения порядка (`reorder`), смены совместимого типа, дублирования и каскадного удаления.
-2. **Schema Engine (`schemaEngine.ts`)**: проверка допустимой вложенности, совместимости смены типа, обязательных полей, циклических ссылок, битых `targetEntityId` и дублирующихся маршрутов.
-3. **Extension Registries (`extensions.ts`)**: единые контракты для `EntityRegistry`, `DataAdapterRegistry`, `ActionRegistry` и `ComponentRegistry` с локальным версионированным сохранением.
-4. **Runtime Engines (`runtimeEngines.ts`)**: безопасное исполнение декларативных адаптеров данных (фильтры, сортировка, лимит) и контролируемых операций действий без произвольного JS.
-5. **Event & Permission Engines (`events.ts`, `permissions.ts`)**: ролевая модель (`admin`, `editor`, `viewer`) и централизованная шина событий подсистем.
-6. **Version & Migration Engine (`versioning.ts`)**: разделение `draftSnapshot` и `publishedSnapshot`, структурный и по-полевой diff, именованные релизы, откат к любому релизу и единый экспорт/импорт JSON-пакета платформы.
+1. **Core Model & Structure Engine (`model.ts`, `store.ts`)**: команды создания, переименования, обновления свойств, переключения видимости, перемещения, изменения порядка (`reorder`), смены совместимого типа, дублирования, архивирования (`entity.archive` / `entity.restore`) и каскадного удаления. Любая правка опубликованной сущности автоматически переводит её обратно в `draft`.
+2. **Schema Engine (`schemaEngine.ts`)**: строгая проверка допустимой вложенности (`childrenPolicy: 'restricted' | 'any'`), совместимости смены типа, обязательных полей и дублирующихся маршрутов (ошибки, блокирующие публикацию), циклических ссылок и битых `targetEntityId`. Политика публикации `publishPolicy` (`strict` | `allow-warnings`) управляет допуском предупреждений на Publish Gate.
+3. **Extension Registries & Dependency Engine (`extensions.ts`, `dependencyEngine.ts`)**: строгие Zod-контракты для `EntityRegistry`, `DataAdapterRegistry`, `ActionRegistry`, `ComponentRegistry`, жизненный цикл плагинов (`enabled`) и защита от удаления используемых расширений со списком зависимостей.
+4. **Universal Runtime (`src/runtime/providers.ts`, `src/runtime/entityRenderer.tsx`, `runtimeEngines.ts`)**:
+   - Подключаемый реестр провайдеров источников данных (`DataAdapterProvider`) и обработчиков действий (`ActionHandler`) без жёстко зашитых ветвлений в ядре.
+   - Универсальный конвейер рендеринга сущностей (`UniversalEntityRenderer`) с реестром рендереров и динамическим fallback-карточным рендером по схеме полей пользовательского типа.
+5. **Event & Permission Engines (`events.ts`, `permissions.ts`)**: разделение идентичности оператора (`actorId`, `actorName`) и роли (`admin`, `editor`, `viewer`), клиентская обвязка `PermissionVerifier`, постоянный журнал аудита событий в `localStorage` (`pqnet-event-log-v1`) с категориями, фильтрацией и JSON-экспортом.
+6. **Version & Migration Engine (`versioning.ts`)**: строгие Zod-схемы `PlatformBundleSchema` (без `z.any()`), предварительный анализ пакета (`inspectPlatformBundle`) с отчётом и diff, а также транзакционный импорт (`commitPlatformBundle`) с гарантированным откатом всех сторов при ошибке.
 
-## Разделение слоёв
+## Разделение слоёв и тестирование
 - `App.tsx` выступает исключительно композиционной оболочкой (`TopBar`, `UniversalPanelRenderer`, `ExtensionStudioModal`, `Toast`).
-- `src/studio/LiveSiteCanvas.tsx` рендерит сайт, меню, страницы, блоки, кнопки, ссылки и карту структуры напрямую из `CoreSnapshot`.
+- `src/studio/LiveSiteCanvas.tsx` делегирует отображение узлов универсальному `UniversalEntityRenderer`.
 - `src/panels/` содержит изолированные модули всех встроенных и декларативных панелей, подключённые через `panelRenderers.tsx`.
+- `src/core/__tests__/platform.test.ts` проверяет Publish Gate, жизненный цикл сущностей, строгие правила вложенности, транзакционный импорт, зависимости, подключаемые провайдеры и журнал аудита (`npm test`).

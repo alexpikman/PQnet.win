@@ -1,17 +1,55 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { z } from 'zod';
 import { emitPlatformEvent } from './events';
 import type { PermissionKey } from './permissions';
 
-export interface ExtensionFieldSchema {
-  key: string;
-  label: string;
-  type: 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'url' | 'color' | 'entityRef';
-  defaultValue?: string | number | boolean;
-  required?: boolean;
-  options?: string[];
-  description?: string;
-}
+export const ExtensionFieldSchemaValidator = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  type: z.enum(['text', 'textarea', 'number', 'boolean', 'select', 'url', 'color', 'entityRef']),
+  defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  required: z.boolean().optional(),
+  requiredSeverity: z.enum(['error', 'warning']).optional(),
+  options: z.array(z.string()).optional(),
+  description: z.string().optional(),
+});
+
+export type ExtensionFieldSchema = z.infer<typeof ExtensionFieldSchemaValidator>;
+
+const PermissionKeySchema = z.enum([
+  'entity.create',
+  'entity.edit',
+  'entity.delete',
+  'entity.move',
+  'entity.archive',
+  'registry.manage',
+  'workspace.manage',
+  'publish.release',
+  'version.rollback',
+  'io.import',
+  'io.export',
+]);
+
+export const ExtensionMetaBaseSchema = z.object({
+  id: z.string().min(1),
+  extensionType: z.enum(['entity', 'data-adapter', 'action', 'component', 'panel']),
+  title: z.string().min(1),
+  description: z.string().default(''),
+  version: z.string().min(1),
+  enabled: z.boolean().default(true),
+  builtIn: z.boolean().optional(),
+  dependencies: z.array(z.string()).optional(),
+  permissions: z.array(PermissionKeySchema).optional(),
+  compatibility: z
+    .object({
+      minCoreVersion: z.number().int().positive(),
+      tags: z.array(z.string()).optional(),
+    })
+    .optional(),
+  parametersSchema: z.array(ExtensionFieldSchemaValidator).optional(),
+  settings: z.record(z.unknown()).optional(),
+});
 
 export interface ExtensionMeta {
   id: string;
@@ -19,6 +57,7 @@ export interface ExtensionMeta {
   title: string;
   description: string;
   version: string;
+  enabled?: boolean;
   builtIn?: boolean;
   dependencies?: string[];
   permissions?: PermissionKey[];
@@ -30,31 +69,38 @@ export interface ExtensionMeta {
   settings?: Record<string, unknown>;
 }
 
-export interface EntityTypeDefinition extends ExtensionMeta {
-  extensionType: 'entity';
-  typeKey: string;
-  icon: string;
-  allowedParents: string[];
-  allowedChildren: string[];
-  convertibleTo: string[];
-  canBeRoot?: boolean;
-  fields: ExtensionFieldSchema[];
-}
+export const EntityTypeDefinitionSchema = ExtensionMetaBaseSchema.extend({
+  extensionType: z.literal('entity'),
+  typeKey: z.string().min(1),
+  icon: z.string().min(1),
+  allowedParents: z.array(z.string()),
+  allowedChildren: z.array(z.string()),
+  childrenPolicy: z.enum(['restricted', 'any']).default('restricted'),
+  convertibleTo: z.array(z.string()),
+  canBeRoot: z.boolean().optional(),
+  fields: z.array(ExtensionFieldSchemaValidator),
+});
 
-export interface DataAdapterFilterRule {
-  field: 'type' | 'status' | 'visible' | 'parentId' | 'name';
-  operator: 'equals' | 'notEquals' | 'contains';
-  value: string;
-}
+export type EntityTypeDefinition = z.infer<typeof EntityTypeDefinitionSchema>;
 
-export interface DataAdapterDefinition extends ExtensionMeta {
-  extensionType: 'data-adapter';
-  sourceKind: 'entities' | 'workspaces' | 'events' | 'versions' | 'assets' | 'components';
-  filters: DataAdapterFilterRule[];
-  sortBy?: 'name' | 'version' | 'type' | 'timestamp';
-  sortDirection?: 'asc' | 'desc';
-  defaultLimit?: number;
-}
+export const DataAdapterFilterRuleSchema = z.object({
+  field: z.enum(['type', 'status', 'visible', 'parentId', 'name']),
+  operator: z.enum(['equals', 'notEquals', 'contains']),
+  value: z.string(),
+});
+
+export type DataAdapterFilterRule = z.infer<typeof DataAdapterFilterRuleSchema>;
+
+export const DataAdapterDefinitionSchema = ExtensionMetaBaseSchema.extend({
+  extensionType: z.literal('data-adapter'),
+  sourceKind: z.string().min(1),
+  filters: z.array(DataAdapterFilterRuleSchema),
+  sortBy: z.enum(['name', 'version', 'type', 'timestamp']).optional(),
+  sortDirection: z.enum(['asc', 'desc']).optional(),
+  defaultLimit: z.number().int().positive().optional(),
+});
+
+export type DataAdapterDefinition = z.infer<typeof DataAdapterDefinitionSchema>;
 
 export type SafeActionOperation =
   | 'select-entity'
@@ -64,17 +110,20 @@ export type SafeActionOperation =
   | 'set-canvas-mode'
   | 'publish-draft'
   | 'notify'
-  | 'refresh';
+  | 'refresh'
+  | (string & {});
 
-export interface ActionDefinition extends ExtensionMeta {
-  extensionType: 'action';
-  operation: SafeActionOperation;
-  targetEntityType?: string;
-  targetMode?: 'edit' | 'preview' | 'structure';
-  propKey?: string;
-  propValue?: string | number | boolean;
-  message?: string;
-}
+export const ActionDefinitionSchema = ExtensionMetaBaseSchema.extend({
+  extensionType: z.literal('action'),
+  operation: z.string().min(1),
+  targetEntityType: z.string().optional(),
+  targetMode: z.enum(['edit', 'preview', 'structure']).optional(),
+  propKey: z.string().optional(),
+  propValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  message: z.string().optional(),
+});
+
+export type ActionDefinition = z.infer<typeof ActionDefinitionSchema>;
 
 export type ComponentTemplateKind =
   | 'hero'
@@ -84,18 +133,21 @@ export type ComponentTemplateKind =
   | 'stats-row'
   | 'button'
   | 'link-card'
-  | 'custom-card';
+  | 'custom-card'
+  | (string & {});
 
-export interface ComponentDefinition extends ExtensionMeta {
-  extensionType: 'component';
-  componentKey: string;
-  entityType: string;
-  template: ComponentTemplateKind;
-  category: string;
-  defaultName: string;
-  defaultProperties: Record<string, unknown>;
-  fieldBindings: ExtensionFieldSchema[];
-}
+export const ComponentDefinitionSchema = ExtensionMetaBaseSchema.extend({
+  extensionType: z.literal('component'),
+  componentKey: z.string().min(1),
+  entityType: z.string().min(1),
+  template: z.string().min(1),
+  category: z.string().min(1),
+  defaultName: z.string().min(1),
+  defaultProperties: z.record(z.unknown()),
+  fieldBindings: z.array(ExtensionFieldSchemaValidator),
+});
+
+export type ComponentDefinition = z.infer<typeof ComponentDefinitionSchema>;
 
 export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
   {
@@ -106,15 +158,17 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Корневой цифровой проект с доменом и общими настройками',
     icon: 'globe',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     canBeRoot: true,
     allowedParents: [],
     allowedChildren: ['menu', 'section', 'page'],
+    childrenPolicy: 'restricted',
     convertibleTo: [],
     permissions: ['entity.edit'],
     compatibility: { minCoreVersion: 1 },
     fields: [
-      { key: 'domain', label: 'Домен', type: 'text', defaultValue: 'pqnet.win', required: true },
+      { key: 'domain', label: 'Домен', type: 'text', defaultValue: 'pqnet.win', required: true, requiredSeverity: 'error' },
       { key: 'tagline', label: 'Слоган', type: 'text', defaultValue: 'Управляемая цифровая платформа' },
       { key: 'accentColor', label: 'Акцентный цвет', type: 'color', defaultValue: '#4353ff' },
     ],
@@ -127,9 +181,11 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Навигационная структура сайта и разделов',
     icon: 'menu',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['site', 'section'],
     allowedChildren: ['section', 'page', 'link'],
+    childrenPolicy: 'restricted',
     convertibleTo: ['section'],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
@@ -145,9 +201,11 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Логический раздел или подраздел платформы',
     icon: 'layers',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['site', 'menu', 'section'],
     allowedChildren: ['section', 'page', 'link', 'block'],
+    childrenPolicy: 'restricted',
     convertibleTo: ['menu', 'page'],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
@@ -164,14 +222,16 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Экран или веб-страница, собираемая из блоков и компонентов',
     icon: 'file-text',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['site', 'menu', 'section'],
     allowedChildren: ['block', 'button', 'link'],
+    childrenPolicy: 'restricted',
     convertibleTo: ['section'],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
     fields: [
-      { key: 'path', label: 'URL-маршрут', type: 'text', defaultValue: '/', required: true },
+      { key: 'path', label: 'URL-маршрут', type: 'text', defaultValue: '/', required: true, requiredSeverity: 'error' },
       { key: 'headline', label: 'Заголовок страницы', type: 'text', defaultValue: '' },
       { key: 'description', label: 'SEO-описание', type: 'textarea', defaultValue: '' },
     ],
@@ -184,9 +244,11 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Контентный или функциональный блок внутри страницы',
     icon: 'blocks',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['page', 'section', 'block'],
     allowedChildren: ['block', 'button', 'link'],
+    childrenPolicy: 'restricted',
     convertibleTo: [],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
@@ -199,7 +261,7 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
         defaultValue: 'text-block',
       },
       { key: 'kicker', label: 'Надзаголовок', type: 'text', defaultValue: '' },
-      { key: 'title', label: 'Заголовок', type: 'text', defaultValue: 'Новый блок' },
+      { key: 'title', label: 'Заголовок', type: 'text', defaultValue: 'Новый блок', required: true, requiredSeverity: 'error' },
       { key: 'subtitle', label: 'Текст описания', type: 'textarea', defaultValue: '' },
       { key: 'surface', label: 'Поверхность', type: 'select', options: ['pearl', 'contrast', 'glass'], defaultValue: 'pearl' },
       { key: 'imageUrl', label: 'Медиа-ресурс', type: 'text', defaultValue: '' },
@@ -213,14 +275,16 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Интерактивная кнопка действия или перехода',
     icon: 'mouse-pointer-click',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['block', 'page', 'menu'],
     allowedChildren: [],
+    childrenPolicy: 'restricted',
     convertibleTo: ['link'],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
     fields: [
-      { key: 'label', label: 'Текст кнопки', type: 'text', defaultValue: 'Действие', required: true },
+      { key: 'label', label: 'Текст кнопки', type: 'text', defaultValue: 'Действие', required: true, requiredSeverity: 'error' },
       { key: 'tone', label: 'Стиль', type: 'select', options: ['primary', 'secondary', 'ghost'], defaultValue: 'primary' },
       { key: 'targetEntityId', label: 'Целевая страница', type: 'entityRef', defaultValue: '' },
       { key: 'href', label: 'Внешний URL / путь', type: 'url', defaultValue: '/' },
@@ -234,14 +298,16 @@ export const BUILTIN_ENTITY_TYPES: EntityTypeDefinition[] = [
     description: 'Навигационная ссылка на внутреннюю страницу или внешний ресурс',
     icon: 'link',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     allowedParents: ['menu', 'section', 'page', 'block'],
     allowedChildren: [],
+    childrenPolicy: 'restricted',
     convertibleTo: ['button'],
     permissions: ['entity.create', 'entity.edit'],
     compatibility: { minCoreVersion: 1 },
     fields: [
-      { key: 'label', label: 'Текст ссылки', type: 'text', defaultValue: 'Перейти', required: true },
+      { key: 'label', label: 'Текст ссылки', type: 'text', defaultValue: 'Перейти', required: true, requiredSeverity: 'error' },
       { key: 'targetEntityId', label: 'Внутренняя сущность', type: 'entityRef', defaultValue: '' },
       { key: 'href', label: 'URL', type: 'url', defaultValue: '/' },
     ],
@@ -255,6 +321,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Все сущности ядра',
     description: 'Полный реестр типизированных объектов текущего черновика',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'entities',
     filters: [],
@@ -269,6 +336,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Страницы проекта',
     description: 'Фильтрованная выборка страниц из модели ядра',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'entities',
     filters: [{ field: 'type', operator: 'equals', value: 'page' }],
@@ -283,6 +351,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Блоки и компоненты',
     description: 'Все визуальные блоки и интерактивные элементы на страницах',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'entities',
     filters: [{ field: 'type', operator: 'equals', value: 'block' }],
@@ -297,6 +366,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Панели рабочего пространства',
     description: 'Активные панели и их зоны размещения в Workspace Engine',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'workspaces',
     filters: [],
@@ -309,6 +379,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'События системы',
     description: 'Поток событий Event Engine в реальном времени',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'events',
     filters: [],
@@ -323,6 +394,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Релизы и версии',
     description: 'Опубликованные снимки и история версий платформы',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'versions',
     filters: [],
@@ -335,6 +407,7 @@ export const BUILTIN_DATA_ADAPTERS: DataAdapterDefinition[] = [
     title: 'Состояние подсистем',
     description: 'Список активных подсистем ядра и расширений',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     sourceKind: 'components',
     filters: [],
@@ -350,6 +423,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Открыть сущность',
     description: 'Выбрать сущность в структуре и открыть её свойства в инспекторе',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'select-entity',
     compatibility: { minCoreVersion: 1 },
@@ -360,6 +434,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Создать страницу',
     description: 'Добавить новую страницу в выбранный раздел или сайт',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'create-entity',
     targetEntityType: 'page',
@@ -372,6 +447,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Добавить блок',
     description: 'Создать новый контентный блок на текущей странице',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'create-entity',
     targetEntityType: 'block',
@@ -384,6 +460,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Переключить видимость',
     description: 'Скрыть или показать выбранную сущность на холсте',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'toggle-entity-visibility',
     permissions: ['entity.edit'],
@@ -395,6 +472,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Опубликовать изменения',
     description: 'Выполнить проверку совместимости и обновить публичную версию',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'publish-draft',
     permissions: ['publish.release'],
@@ -406,6 +484,7 @@ export const BUILTIN_ACTIONS: ActionDefinition[] = [
     title: 'Обновить данные',
     description: 'Принудительно перечитать данные источника и зафиксировать событие',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     operation: 'refresh',
     compatibility: { minCoreVersion: 1 },
@@ -423,6 +502,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Главный экран (Hero)',
     description: 'Выразительная стартовая секция с заголовком, описанием и точками входа',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Первый экран',
     defaultProperties: {
@@ -450,6 +530,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Сетка преимуществ',
     description: 'Трёхколоночный блок ключевых тезисов платформы',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Возможности',
     defaultProperties: {
@@ -476,6 +557,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Текстовая секция',
     description: 'Редакционный блок с заголовком, текстом и опциональным медиа',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Текстовый блок',
     defaultProperties: {
@@ -502,6 +584,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Призыв к действию (CTA)',
     description: 'Акцентная панель с заголовком и кнопкой перехода',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'CTA-блок',
     defaultProperties: {
@@ -528,6 +611,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Полоса показателей',
     description: 'Компактный ряд ключевых характеристик проекта',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Ключевые параметры',
     defaultProperties: {
@@ -553,6 +637,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Кнопка действия',
     description: 'Кнопка с привязкой к странице или внешней ссылке',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Новая кнопка',
     defaultProperties: {
@@ -576,6 +661,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
     title: 'Навигационная ссылка',
     description: 'Ссылка в меню или внутри блока страницы',
     version: '1.0.0',
+    enabled: true,
     builtIn: true,
     defaultName: 'Новая ссылка',
     defaultProperties: {
@@ -597,15 +683,19 @@ interface ExtensionRegistriesState {
   components: ComponentDefinition[];
 
   registerEntityType: (def: EntityTypeDefinition) => void;
+  toggleEntityTypeEnabled: (typeKey: string) => void;
   removeEntityType: (typeKey: string) => void;
 
   registerDataAdapter: (def: DataAdapterDefinition) => void;
+  toggleDataAdapterEnabled: (id: string) => void;
   removeDataAdapter: (id: string) => void;
 
   registerAction: (def: ActionDefinition) => void;
+  toggleActionEnabled: (id: string) => void;
   removeAction: (id: string) => void;
 
   registerComponent: (def: ComponentDefinition) => void;
+  toggleComponentEnabled: (id: string) => void;
   removeComponent: (id: string) => void;
 
   replaceCustomExtensions: (payload: {
@@ -633,8 +723,20 @@ export const useExtensionRegistries = create<ExtensionRegistriesState>()(
         if (get().entityTypes.some((item) => item.typeKey === def.typeKey)) {
           throw new Error(`Тип сущности «${def.typeKey}» уже зарегистрирован`);
         }
-        set((state) => ({ entityTypes: [...state.entityTypes, def] }));
+        const normalized: EntityTypeDefinition = {
+          ...def,
+          enabled: def.enabled ?? true,
+          childrenPolicy: def.childrenPolicy ?? 'restricted',
+        };
+        set((state) => ({ entityTypes: [...state.entityTypes, normalized] }));
         emitPlatformEvent('registry', 'registry.entityTypeAdded', `Зарегистрирован тип сущности «${def.title}» (${def.typeKey})`, 'success');
+      },
+      toggleEntityTypeEnabled: (typeKey) => {
+        set((state) => ({
+          entityTypes: state.entityTypes.map((item) =>
+            item.typeKey === typeKey && !item.builtIn ? { ...item, enabled: item.enabled === false } : item,
+          ),
+        }));
       },
       removeEntityType: (typeKey) => {
         set((state) => ({
@@ -650,8 +752,15 @@ export const useExtensionRegistries = create<ExtensionRegistriesState>()(
         if (get().dataAdapters.some((item) => item.id === def.id)) {
           throw new Error(`Источник данных «${def.id}» уже существует`);
         }
-        set((state) => ({ dataAdapters: [...state.dataAdapters, def] }));
+        set((state) => ({ dataAdapters: [...state.dataAdapters, { ...def, enabled: def.enabled ?? true }] }));
         emitPlatformEvent('registry', 'registry.dataAdapterAdded', `Подключён источник данных «${def.title}» (${def.id})`, 'success');
+      },
+      toggleDataAdapterEnabled: (id) => {
+        set((state) => ({
+          dataAdapters: state.dataAdapters.map((item) =>
+            item.id === id && !item.builtIn ? { ...item, enabled: item.enabled === false } : item,
+          ),
+        }));
       },
       removeDataAdapter: (id) => {
         set((state) => ({
@@ -667,8 +776,15 @@ export const useExtensionRegistries = create<ExtensionRegistriesState>()(
         if (get().actions.some((item) => item.id === def.id)) {
           throw new Error(`Действие «${def.id}» уже зарегистрировано`);
         }
-        set((state) => ({ actions: [...state.actions, def] }));
+        set((state) => ({ actions: [...state.actions, { ...def, enabled: def.enabled ?? true }] }));
         emitPlatformEvent('registry', 'registry.actionAdded', `Зарегистрировано действие «${def.title}» (${def.id})`, 'success');
+      },
+      toggleActionEnabled: (id) => {
+        set((state) => ({
+          actions: state.actions.map((item) =>
+            item.id === id && !item.builtIn ? { ...item, enabled: item.enabled === false } : item,
+          ),
+        }));
       },
       removeAction: (id) => {
         set((state) => ({
@@ -684,8 +800,15 @@ export const useExtensionRegistries = create<ExtensionRegistriesState>()(
         if (get().components.some((item) => item.componentKey === def.componentKey)) {
           throw new Error(`Компонент «${def.componentKey}» уже существует`);
         }
-        set((state) => ({ components: [...state.components, def] }));
+        set((state) => ({ components: [...state.components, { ...def, enabled: def.enabled ?? true }] }));
         emitPlatformEvent('registry', 'registry.componentAdded', `Зарегистрирован компонент «${def.title}»`, 'success');
+      },
+      toggleComponentEnabled: (id) => {
+        set((state) => ({
+          components: state.components.map((item) =>
+            item.id === id && !item.builtIn ? { ...item, enabled: item.enabled === false } : item,
+          ),
+        }));
       },
       removeComponent: (id) => {
         set((state) => ({
@@ -710,7 +833,7 @@ export const useExtensionRegistries = create<ExtensionRegistriesState>()(
     {
       name: 'pqnet-extension-registries-v1',
       storage: createJSONStorage(() => localStorage),
-      version: 1,
+      version: 2,
       migrate: (persisted) => {
         const data = persisted as Partial<ExtensionRegistriesState> | undefined;
         if (!data) return undefined as never;

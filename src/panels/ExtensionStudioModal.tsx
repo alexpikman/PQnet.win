@@ -5,7 +5,7 @@ import {
   Layers3,
   Play,
   Plus,
-  Puzzle,
+  Power,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,6 +19,8 @@ import {
 import { usePanelRegistry } from '../layout/panelRegistry';
 import { checkPermission } from '../core/permissions';
 import { useCoreStore } from '../core/store';
+import { canRemoveExtension } from '../core/dependencyEngine';
+import { getRegisteredActionOperations, getRegisteredSourceKinds } from '../runtime/providers';
 import PanelBuilder from '../layout/PanelBuilder';
 
 type TabKey = 'entities' | 'adapters' | 'actions' | 'components' | 'panels';
@@ -34,16 +36,26 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
   const components = useExtensionRegistries((s) => s.components);
 
   const registerEntityType = useExtensionRegistries((s) => s.registerEntityType);
+  const toggleEntityTypeEnabled = useExtensionRegistries((s) => s.toggleEntityTypeEnabled);
   const removeEntityType = useExtensionRegistries((s) => s.removeEntityType);
+
   const registerDataAdapter = useExtensionRegistries((s) => s.registerDataAdapter);
+  const toggleDataAdapterEnabled = useExtensionRegistries((s) => s.toggleDataAdapterEnabled);
   const removeDataAdapter = useExtensionRegistries((s) => s.removeDataAdapter);
+
   const registerAction = useExtensionRegistries((s) => s.registerAction);
+  const toggleActionEnabled = useExtensionRegistries((s) => s.toggleActionEnabled);
   const removeAction = useExtensionRegistries((s) => s.removeAction);
+
   const registerComponent = useExtensionRegistries((s) => s.registerComponent);
+  const toggleComponentEnabled = useExtensionRegistries((s) => s.toggleComponentEnabled);
   const removeComponent = useExtensionRegistries((s) => s.removeComponent);
 
   const panelDefinitions = usePanelRegistry((s) => s.definitions);
   const removePanelDef = usePanelRegistry((s) => s.remove);
+
+  const availableSourceKinds = getRegisteredSourceKinds();
+  const availableOperations = getRegisteredActionOperations();
 
   // Entity Type form
   const [entKey, setEntKey] = useState('article');
@@ -52,7 +64,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
   const [entParents, setEntParents] = useState<string[]>(['section', 'page']);
   const [entChildren, setEntChildren] = useState<string[]>(['block', 'button', 'link']);
   const [entFields, setEntFields] = useState<ExtensionFieldSchema[]>([
-    { key: 'title', label: 'Заголовок', type: 'text', defaultValue: 'Новая статья', required: true },
+    { key: 'title', label: 'Заголовок', type: 'text', defaultValue: 'Новая статья', required: true, requiredSeverity: 'error' },
     { key: 'subtitle', label: 'Анонс', type: 'textarea', defaultValue: 'Краткое описание материала' },
   ]);
 
@@ -60,7 +72,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
   const [adpId, setAdpId] = useState('core.published-pages');
   const [adpTitle, setAdpTitle] = useState('Опубликованные страницы');
   const [adpDesc, setAdpDesc] = useState('Безопасная выборка страниц по фильтру статуса');
-  const [adpSource, setAdpSource] = useState<'entities' | 'workspaces' | 'events' | 'versions' | 'assets'>('entities');
+  const [adpSource, setAdpSource] = useState<string>(availableSourceKinds[0] ?? 'entities');
   const [adpFilters, setAdpFilters] = useState<DataAdapterFilterRule[]>([
     { field: 'type', operator: 'equals', value: 'page' },
   ]);
@@ -70,7 +82,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
   const [actId, setActId] = useState('create-article-action');
   const [actTitle, setActTitle] = useState('Быстрое создание сущности');
   const [actDesc, setActDesc] = useState('Создаёт элемент выбранного типа в структуре');
-  const [actOp, setActOp] = useState<SafeActionOperation>('create-entity');
+  const [actOp, setActOp] = useState<SafeActionOperation>(availableOperations[1] ?? 'create-entity');
   const [actTargetType, setActTargetType] = useState('block');
   const [actPropKey, setActPropKey] = useState('surface');
   const [actPropVal, setActPropVal] = useState('glass');
@@ -87,12 +99,27 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
   const [cmpDefaultSubtitle, setCmpDefaultSubtitle] = useState('Настраивается через инспектор свойств');
 
   const guardManage = () => {
-    if (!checkPermission('registry.manage', 'Изменение реестра расширений')) {
+    if (!checkPermission('registry.manage', 'Изменение реестра расширений', { auditSuccess: true })) {
       setError('Недостаточно прав: переключите роль на «Администратор» в панели диагностики.');
       return false;
     }
     setError('');
     return true;
+  };
+
+  const safeRemove = (
+    kind: 'entity' | 'data-adapter' | 'action' | 'component' | 'panel',
+    key: string,
+    remover: (k: string) => void,
+  ) => {
+    if (!guardManage()) return;
+    const depCheck = canRemoveExtension(kind, key);
+    if (!depCheck.ok) {
+      setError(depCheck.message ?? 'Удаление заблокировано Dependency Engine');
+      return;
+    }
+    remover(key);
+    notify(`Расширение «${key}» удалено`);
   };
 
   const handleSaveEntity = () => {
@@ -106,8 +133,10 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
         description: entDesc.trim(),
         icon: 'blocks',
         version: '1.0.0',
+        enabled: true,
         allowedParents: entParents,
         allowedChildren: entChildren,
+        childrenPolicy: 'restricted',
         convertibleTo: [],
         permissions: ['entity.create', 'entity.edit'],
         compatibility: { minCoreVersion: 1 },
@@ -128,6 +157,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
         title: adpTitle.trim(),
         description: adpDesc.trim(),
         version: '1.0.0',
+        enabled: true,
         sourceKind: adpSource,
         filters: adpFilters.filter((f) => f.value.trim() !== ''),
         sortBy: 'name',
@@ -150,6 +180,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
         title: actTitle.trim(),
         description: actDesc.trim(),
         version: '1.0.0',
+        enabled: true,
         operation: actOp,
         targetEntityType: actTargetType,
         propKey: actPropKey,
@@ -176,6 +207,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
         title: cmpTitle.trim(),
         description: cmpDesc.trim(),
         version: '1.0.0',
+        enabled: true,
         defaultName: cmpTitle.trim(),
         defaultProperties: {
           variant: cmpTemplate,
@@ -206,10 +238,10 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
       <section className="extension-studio-modal">
         <header className="extension-studio-head">
           <div>
-            <span>Центр расширений платформы</span>
+            <span>Центр расширений и жизненного цикла плагинов</span>
             <h2>Декларативные реестры PQnet Core</h2>
             <p>
-              Создавайте типы сущностей, источники данных, безопасные действия, визуальные компоненты и панели без изменения кода приложения.
+              Управляйте типами сущностей, провайдерами данных, действиями, компонентами и панелями с проверкой зависимостей.
             </p>
           </div>
           <button className="studio-close-btn" onClick={onClose}>
@@ -231,7 +263,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
             <Blocks size={14} /> Компоненты ({components.length})
           </button>
           <button className={tab === 'panels' ? 'active' : ''} onClick={() => setTab('panels')}>
-            <Puzzle size={14} /> Панели ({panelDefinitions.length})
+            Панели ({panelDefinitions.length})
           </button>
         </nav>
 
@@ -365,20 +397,33 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
               <div className="extension-list">
                 <h3>Зарегистрированные типы</h3>
                 {entityTypes.map((item) => (
-                  <div key={item.id} className="extension-item-card">
+                  <div key={item.id} className={`extension-item-card ${item.enabled === false ? 'is-disabled-ext' : ''}`}>
                     <div>
                       <b>
                         {item.title} <small>({item.typeKey})</small>
                       </b>
                       <p>{item.description}</p>
                       <small>
-                        Полей: {item.fields.length} · v{item.version} · {item.builtIn ? 'Встроенный' : 'Пользовательский'}
+                        Полей: {item.fields.length} · v{item.version} ·{' '}
+                        {item.builtIn ? 'Встроенный' : item.enabled === false ? 'Отключён' : 'Активен'}
                       </small>
                     </div>
                     {!item.builtIn && (
-                      <button className="danger-icon-btn" onClick={() => removeEntityType(item.typeKey)}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="ext-item-actions">
+                        <button
+                          title={item.enabled === false ? 'Включить' : 'Отключить'}
+                          onClick={() => toggleEntityTypeEnabled(item.typeKey)}
+                        >
+                          <Power size={13} />
+                        </button>
+                        <button
+                          className="danger-icon-btn"
+                          title="Удалить (с проверкой зависимостей)"
+                          onClick={() => safeRemove('entity', item.typeKey, removeEntityType)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -400,13 +445,13 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
                     <input value={adpTitle} onChange={(e) => setAdpTitle(e.target.value)} />
                   </label>
                   <label>
-                    Коллекция ядра
-                    <select value={adpSource} onChange={(e) => setAdpSource(e.target.value as typeof adpSource)}>
-                      <option value="entities">Сущности ядра</option>
-                      <option value="workspaces">Панели пространства</option>
-                      <option value="events">События системы</option>
-                      <option value="versions">Релизы и версии</option>
-                      <option value="assets">Медиатека</option>
+                    Провайдер данных (DataAdapterProvider)
+                    <select value={adpSource} onChange={(e) => setAdpSource(e.target.value)}>
+                      {availableSourceKinds.map((kind) => (
+                        <option key={kind} value={kind}>
+                          {kind}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   <label>
@@ -499,21 +544,32 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
               <div className="extension-list">
                 <h3>Data Adapter Registry</h3>
                 {dataAdapters.map((item) => (
-                  <div key={item.id} className="extension-item-card">
+                  <div key={item.id} className={`extension-item-card ${item.enabled === false ? 'is-disabled-ext' : ''}`}>
                     <div>
                       <b>
                         {item.title} <small>({item.id})</small>
                       </b>
                       <p>{item.description}</p>
                       <small>
-                        Источник: {item.sourceKind} · Фильтров: {item.filters.length} ·{' '}
-                        {item.builtIn ? 'Встроенный' : 'Пользовательский'}
+                        Провайдер: {item.sourceKind} · Фильтров: {item.filters.length} ·{' '}
+                        {item.builtIn ? 'Встроенный' : item.enabled === false ? 'Отключён' : 'Активен'}
                       </small>
                     </div>
                     {!item.builtIn && (
-                      <button className="danger-icon-btn" onClick={() => removeDataAdapter(item.id)}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="ext-item-actions">
+                        <button
+                          title={item.enabled === false ? 'Включить' : 'Отключить'}
+                          onClick={() => toggleDataAdapterEnabled(item.id)}
+                        >
+                          <Power size={13} />
+                        </button>
+                        <button
+                          className="danger-icon-btn"
+                          onClick={() => safeRemove('data-adapter', item.id, removeDataAdapter)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -535,14 +591,13 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
                     <input value={actTitle} onChange={(e) => setActTitle(e.target.value)} />
                   </label>
                   <label className="wide">
-                    Безопасный шаблон операции
+                    Обработчик (ActionHandler)
                     <select value={actOp} onChange={(e) => setActOp(e.target.value as SafeActionOperation)}>
-                      <option value="create-entity">Создать сущность выбранного типа</option>
-                      <option value="update-entity-prop">Обновить свойство выбранной сущности</option>
-                      <option value="toggle-entity-visibility">Переключить видимость элемента</option>
-                      <option value="set-canvas-mode">Переключить режим холста</option>
-                      <option value="publish-draft">Запустить публикацию версии</option>
-                      <option value="notify">Показать уведомление и записать событие</option>
+                      {availableOperations.map((op) => (
+                        <option key={op} value={op}>
+                          {op}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   {actOp === 'create-entity' && (
@@ -587,20 +642,32 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
               <div className="extension-list">
                 <h3>Action Registry</h3>
                 {actions.map((item) => (
-                  <div key={item.id} className="extension-item-card">
+                  <div key={item.id} className={`extension-item-card ${item.enabled === false ? 'is-disabled-ext' : ''}`}>
                     <div>
                       <b>
                         {item.title} <small>({item.id})</small>
                       </b>
                       <p>{item.description}</p>
                       <small>
-                        Операция: {item.operation} · {item.builtIn ? 'Встроенное' : 'Пользовательское'}
+                        Обработчик: {item.operation} ·{' '}
+                        {item.builtIn ? 'Встроенное' : item.enabled === false ? 'Отключено' : 'Активно'}
                       </small>
                     </div>
                     {!item.builtIn && (
-                      <button className="danger-icon-btn" onClick={() => removeAction(item.id)}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="ext-item-actions">
+                        <button
+                          title={item.enabled === false ? 'Включить' : 'Отключить'}
+                          onClick={() => toggleActionEnabled(item.id)}
+                        >
+                          <Power size={13} />
+                        </button>
+                        <button
+                          className="danger-icon-btn"
+                          onClick={() => safeRemove('action', item.id, removeAction)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -640,7 +707,7 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
                     Базовый тип сущности
                     <select value={cmpEntityType} onChange={(e) => setCmpEntityType(e.target.value)}>
                       {entityTypes
-                        .filter((t) => t.typeKey === 'block' || !t.builtIn)
+                        .filter((t) => t.enabled !== false && (t.typeKey === 'block' || !t.builtIn))
                         .map((t) => (
                           <option key={t.typeKey} value={t.typeKey}>
                             {t.title}
@@ -668,20 +735,32 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
               <div className="extension-list">
                 <h3>Component Registry</h3>
                 {components.map((item) => (
-                  <div key={item.id} className="extension-item-card">
+                  <div key={item.id} className={`extension-item-card ${item.enabled === false ? 'is-disabled-ext' : ''}`}>
                     <div>
                       <b>
                         {item.title} <small>({item.componentKey})</small>
                       </b>
                       <p>{item.description}</p>
                       <small>
-                        Шаблон: {item.template} · {item.category} · {item.builtIn ? 'Встроенный' : 'Пользовательский'}
+                        Шаблон: {item.template} · {item.category} ·{' '}
+                        {item.builtIn ? 'Встроенный' : item.enabled === false ? 'Отключён' : 'Активен'}
                       </small>
                     </div>
                     {!item.builtIn && (
-                      <button className="danger-icon-btn" onClick={() => removeComponent(item.id)}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="ext-item-actions">
+                        <button
+                          title={item.enabled === false ? 'Включить' : 'Отключить'}
+                          onClick={() => toggleComponentEnabled(item.id)}
+                        >
+                          <Power size={13} />
+                        </button>
+                        <button
+                          className="danger-icon-btn"
+                          onClick={() => safeRemove('component', item.componentKey, () => removeComponent(item.id))}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -711,7 +790,10 @@ export default function ExtensionStudioModal({ onClose }: { onClose: () => void 
                       </small>
                     </div>
                     {item.custom && (
-                      <button className="danger-icon-btn" onClick={() => removePanelDef(item.type)}>
+                      <button
+                        className="danger-icon-btn"
+                        onClick={() => safeRemove('panel', item.type, removePanelDef)}
+                      >
                         <Trash2 size={14} />
                       </button>
                     )}

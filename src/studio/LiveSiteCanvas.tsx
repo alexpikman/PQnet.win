@@ -1,9 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import {
   ArrowDown,
-  ArrowRight,
   ArrowUp,
-  Blocks,
   Code2,
   Copy,
   Eye,
@@ -20,6 +18,7 @@ import {
 import { useCoreStore } from '../core/store';
 import type { CoreSnapshot, Entity } from '../core/model';
 import { useExtensionRegistries } from '../core/extensions';
+import { UniversalEntityRenderer } from '../runtime/entityRenderer';
 
 export default function LiveSiteCanvas() {
   const draftSnapshot = useCoreStore((s) => s.draftSnapshot);
@@ -56,14 +55,20 @@ export default function LiveSiteCanvas() {
 
   const rootSite = activeSnapshot.entities[activeSnapshot.rootIds[0]];
   const pages = useMemo(
-    () => Object.values(activeSnapshot.entities).filter((item) => item.type === 'page'),
+    () =>
+      Object.values(activeSnapshot.entities).filter(
+        (item) => item.type === 'page' && item.status !== 'archived',
+      ),
     [activeSnapshot],
   );
   const activePage = activeSnapshot.entities[activePageId] ?? pages[0];
   const selected = activeSnapshot.entities[selectedId];
 
   const mainMenu = useMemo(
-    () => Object.values(activeSnapshot.entities).find((item) => item.type === 'menu'),
+    () =>
+      Object.values(activeSnapshot.entities).find(
+        (item) => item.type === 'menu' && item.status !== 'archived',
+      ),
     [activeSnapshot],
   );
 
@@ -71,7 +76,7 @@ export default function LiveSiteCanvas() {
     if (!mainMenu) return [];
     return mainMenu.childIds
       .map((id) => activeSnapshot.entities[id])
-      .filter((item): item is Entity => Boolean(item) && item.visible !== false);
+      .filter((item): item is Entity => Boolean(item) && item.status !== 'archived' && item.visible !== false);
   }, [mainMenu, activeSnapshot]);
 
   const handleActionClick = (entity: Entity) => {
@@ -82,159 +87,18 @@ export default function LiveSiteCanvas() {
     const targetId = entity.properties.targetEntityId;
     if (typeof targetId === 'string' && activeSnapshot.entities[targetId]) {
       const target = activeSnapshot.entities[targetId];
+      if (target.status === 'archived') return;
       if (target.type === 'page') {
         setActivePage(target.id);
         return;
       }
       if (target.type === 'section') {
-        const childPageId = target.childIds.find((cid) => activeSnapshot.entities[cid]?.type === 'page');
+        const childPageId = target.childIds.find(
+          (cid) => activeSnapshot.entities[cid]?.type === 'page' && activeSnapshot.entities[cid]?.status !== 'archived',
+        );
         if (childPageId) setActivePage(childPageId);
       }
     }
-  };
-
-  const renderActionButtons = (block: Entity) => {
-    const childActions = block.childIds
-      .map((id) => activeSnapshot.entities[id])
-      .filter((item): item is Entity => Boolean(item) && (mode === 'edit' || item.visible !== false));
-
-    if (!childActions.length) return null;
-
-    return (
-      <div className="canvas-block-actions-row">
-        {childActions.map((item) => {
-          const isSelected = mode === 'edit' && selectedId === item.id;
-          const tone = String(item.properties.tone ?? 'primary');
-          const label = String(item.properties.label ?? item.name);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`canvas-cta-btn tone-${tone} ${isSelected ? 'canvas-selected-child' : ''} ${
-                item.visible === false ? 'canvas-hidden-dim' : ''
-              }`}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleActionClick(item);
-              }}
-            >
-              <span>{label}</span>
-              <ArrowRight size={14} />
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  const renderBlockBody = (block: Entity) => {
-    const variant = String(block.properties.variant ?? 'text-block');
-    const kicker = String(block.properties.kicker ?? '');
-    const title = String(block.properties.title ?? block.name);
-    const subtitle = String(block.properties.subtitle ?? '');
-    const imageUrl = typeof block.properties.imageUrl === 'string' ? block.properties.imageUrl : '';
-
-    if (variant === 'hero') {
-      return (
-        <div className="site-block-hero">
-          <div className="site-hero-copy">
-            {kicker && <div className="site-kicker">{kicker}</div>}
-            <h1>{title}</h1>
-            {subtitle && <p>{subtitle}</p>}
-            {renderActionButtons(block)}
-          </div>
-          <div
-            className="site-hero-visual"
-            style={
-              imageUrl
-                ? imageUrl.startsWith('data:') || imageUrl.startsWith('http') || imageUrl.startsWith('/')
-                  ? { backgroundImage: `url(${imageUrl})`, backgroundSize: 'cover' }
-                  : { background: imageUrl }
-                : undefined
-            }
-          >
-            {!imageUrl && (
-              <div className="hero-core-sculpture">
-                <div className="hero-ring ring-outer" />
-                <div className="hero-ring ring-inner" />
-                <div className="hero-nucleus">
-                  <Blocks size={20} />
-                  <b>ONE CORE</b>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    if (variant === 'features') {
-      const items = subtitle
-        .split('·')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      return (
-        <div className="site-block-features">
-          {kicker && <div className="site-kicker">{kicker}</div>}
-          <h2>{title}</h2>
-          <div className="site-features-grid">
-            {(items.length ? items : ['Единая модель ядра', 'Гибридные панели', 'Версионный контроль']).map(
-              (item, idx) => (
-                <div key={idx} className="site-feature-card">
-                  <span className="tabular-nums">0{idx + 1}</span>
-                  <p>{item}</p>
-                </div>
-              ),
-            )}
-          </div>
-          {renderActionButtons(block)}
-        </div>
-      );
-    }
-
-    if (variant === 'stats-row') {
-      const metrics = subtitle
-        .split('·')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      return (
-        <div className="site-block-stats">
-          <div>
-            {kicker && <div className="site-kicker">{kicker}</div>}
-            <h3>{title}</h3>
-          </div>
-          <div className="site-stats-items">
-            {(metrics.length ? metrics : ['1 ядро', '5 реестров', '100% схема']).map((m, i) => (
-              <div key={i} className="site-stat-item">
-                <b>{m}</b>
-              </div>
-            ))}
-          </div>
-          {renderActionButtons(block)}
-        </div>
-      );
-    }
-
-    return (
-      <div className={`site-block-standard variant-${variant}`}>
-        <div className="site-standard-copy">
-          {kicker && <div className="site-kicker">{kicker}</div>}
-          <h2>{title}</h2>
-          {subtitle && <p>{subtitle}</p>}
-          {renderActionButtons(block)}
-        </div>
-        {imageUrl && (
-          <div
-            className="site-standard-media"
-            style={
-              imageUrl.startsWith('data:') || imageUrl.startsWith('http') || imageUrl.startsWith('/')
-                ? { backgroundImage: `url(${imageUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-                : { background: imageUrl }
-            }
-          />
-        )}
-      </div>
-    );
   };
 
   const renderStructureNode = (entity: Entity): ReactNode => {
@@ -245,10 +109,14 @@ export default function LiveSiteCanvas() {
     return (
       <div key={entity.id} className="structure-graph-node-wrap">
         <button
-          className={`structure-graph-card ${selectedId === entity.id ? 'selected' : ''}`}
+          className={`structure-graph-card ${selectedId === entity.id ? 'selected' : ''} ${
+            entity.status === 'archived' ? 'canvas-hidden-dim' : ''
+          }`}
           onClick={() => select(entity.id)}
         >
-          <div className="structure-graph-type">{typeLabelMap.get(entity.type) ?? entity.type}</div>
+          <div className="structure-graph-type">
+            {typeLabelMap.get(entity.type) ?? entity.type} · {entity.status}
+          </div>
           <b>{entity.name}</b>
           <small>
             v{entity.version} · {entity.childIds.length} связ.
@@ -263,7 +131,12 @@ export default function LiveSiteCanvas() {
 
   const pageBlocks = (activePage?.childIds ?? [])
     .map((id) => activeSnapshot.entities[id])
-    .filter((item): item is Entity => Boolean(item) && (mode === 'edit' || item.visible !== false));
+    .filter(
+      (item): item is Entity =>
+        Boolean(item) &&
+        item.status !== 'archived' &&
+        (mode === 'edit' || item.visible !== false),
+    );
 
   const viewportWidth = viewport === 'desktop' ? '100%' : viewport === 'tablet' ? '820px' : '390px';
 
@@ -385,7 +258,9 @@ export default function LiveSiteCanvas() {
 
               <div className="site-preview-links">
                 {navItems.map((nav) => {
-                  const firstPageId = nav.childIds.find((cid) => activeSnapshot.entities[cid]?.type === 'page');
+                  const firstPageId = nav.childIds.find(
+                    (cid) => activeSnapshot.entities[cid]?.type === 'page' && activeSnapshot.entities[cid]?.status !== 'archived',
+                  );
                   return (
                     <button
                       key={nav.id}
@@ -468,7 +343,14 @@ export default function LiveSiteCanvas() {
                           </div>
                         </div>
                       )}
-                      {renderBlockBody(block)}
+                      <UniversalEntityRenderer
+                        entity={block}
+                        snapshot={activeSnapshot}
+                        mode={mode}
+                        selectedId={selectedId}
+                        onSelect={select}
+                        onAction={handleActionClick}
+                      />
                     </section>
                   );
                 })
@@ -480,7 +362,7 @@ export default function LiveSiteCanvas() {
                 <span>Добавить компонент на «{activePage.name}»:</span>
                 <div className="canvas-insert-buttons">
                   {components
-                    .filter((c) => c.entityType === 'block')
+                    .filter((c) => c.enabled !== false && c.entityType === 'block')
                     .slice(0, 6)
                     .map((comp) => (
                       <button
@@ -495,9 +377,12 @@ export default function LiveSiteCanvas() {
             )}
 
             <footer className="site-preview-footer">
-              <span>{rootSite?.name ?? 'PQnet'} · {String(rootSite?.properties.tagline ?? 'Цифровая платформа')}</span>
               <span>
-                {activePage?.name ?? 'Главная'} · {mode === 'preview' && previewSource === 'published' ? 'Опубликовано' : 'Рабочий черновик'}
+                {rootSite?.name ?? 'PQnet'} · {String(rootSite?.properties.tagline ?? 'Цифровая платформа')}
+              </span>
+              <span>
+                {activePage?.name ?? 'Главная'} ·{' '}
+                {mode === 'preview' && previewSource === 'published' ? 'Опубликовано' : 'Рабочий черновик'}
               </span>
             </footer>
           </div>

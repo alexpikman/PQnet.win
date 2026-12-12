@@ -14,6 +14,7 @@ import {
   canChangeEntityType,
   validateSnapshot,
   type CompatibilityReport,
+  type PublishPolicy,
 } from './schemaEngine';
 import { useExtensionRegistries } from './extensions';
 import { migrateSnapshotIfNeeded, type ReleaseRecord } from './versioning';
@@ -68,6 +69,7 @@ interface CoreState {
   viewport: ViewportPreset;
   previewSource: PreviewSource;
   theme: ThemeMode;
+  publishPolicy: PublishPolicy;
   lastReport: CompatibilityReport | null;
   toastMessage: string;
 
@@ -77,6 +79,7 @@ interface CoreState {
   setMode: (mode: StudioMode) => void;
   setViewport: (viewport: ViewportPreset) => void;
   setPreviewSource: (source: PreviewSource) => void;
+  setPublishPolicy: (policy: PublishPolicy) => void;
   select: (id: string) => void;
   setActivePage: (pageId: string) => void;
 
@@ -91,6 +94,8 @@ interface CoreState {
   moveEntity: (entityId: string, parentId: string | null) => void;
   changeEntityType: (entityId: string, targetType: string) => void;
   duplicateEntity: (entityId: string) => void;
+  archiveEntity: (entityId: string) => void;
+  restoreEntity: (entityId: string) => void;
   deleteEntity: (entityId: string) => void;
 
   createEntity: (entityType: string, overrideParentId?: string | null, customName?: string) => string | null;
@@ -98,7 +103,7 @@ interface CoreState {
   addPage: () => void;
 
   runCompatibilityCheck: () => CompatibilityReport;
-  publishDraft: (label?: string, note?: string) => { ok: boolean; message: string };
+  publishDraft: (label?: string, note?: string, overridePolicy?: PublishPolicy) => { ok: boolean; message: string };
   rollbackToRelease: (releaseId: string) => void;
 
   addAsset: (asset: Omit<MediaAsset, 'id'>) => void;
@@ -115,7 +120,7 @@ const initialDraft = createInitialSnapshot();
 const initialPublished: CoreSnapshot = {
   ...structuredClone(initialDraft),
   entities: Object.fromEntries(
-    Object.entries(structuredClone(initialDraft.entities)).map(([k, v]) => [k, { ...v, status: 'published' }]),
+    Object.entries(structuredClone(initialDraft.entities)).map(([k, v]) => [k, { ...v, status: 'published' as const }]),
   ),
 };
 
@@ -143,12 +148,11 @@ export const useCoreStore = create<CoreState>()(
       viewport: 'desktop',
       previewSource: 'draft',
       theme: 'pearl',
+      publishPolicy: 'strict',
       lastReport: null,
       toastMessage: '',
 
-      notify: (message) => {
-        set({ toastMessage: message });
-      },
+      notify: (message) => set({ toastMessage: message }),
       clearToast: () => set({ toastMessage: '' }),
       setTheme: (theme) => {
         set({ theme });
@@ -157,6 +161,15 @@ export const useCoreStore = create<CoreState>()(
       setMode: (mode) => set({ mode }),
       setViewport: (viewport) => set({ viewport }),
       setPreviewSource: (previewSource) => set({ previewSource }),
+      setPublishPolicy: (publishPolicy) => {
+        set({ publishPolicy });
+        emitPlatformEvent(
+          'publish',
+          'publish.policyChanged',
+          `Политика публикации: ${publishPolicy === 'strict' ? 'Строгая (без предупреждений)' : 'С допуском предупреждений'}`,
+          'info',
+        );
+      },
 
       select: (id) => {
         const entity = get().draftSnapshot.entities[id];
@@ -187,6 +200,8 @@ export const useCoreStore = create<CoreState>()(
           'entity.create': 'entity.create',
           'entity.duplicate': 'entity.create',
           'entity.delete': 'entity.delete',
+          'entity.archive': 'entity.archive',
+          'entity.restore': 'entity.edit',
           'entity.move': 'entity.move',
           'entity.reorder': 'entity.move',
           'entity.rename': 'entity.edit',
@@ -194,7 +209,8 @@ export const useCoreStore = create<CoreState>()(
           'entity.toggleVisibility': 'entity.edit',
           'entity.changeType': 'entity.edit',
         };
-        if (!checkPermission(permMap[command.type], eventLabel ?? command.type)) {
+        const targetEntityId = 'entityId' in command ? command.entityId : command.entity.id;
+        if (!checkPermission(permMap[command.type], eventLabel ?? command.type, { entityId: targetEntityId })) {
           get().notify('Операция заблокирована политикой прав доступа');
           return false;
         }
@@ -206,12 +222,12 @@ export const useCoreStore = create<CoreState>()(
             draftSnapshot: next,
           }));
           if (eventLabel) {
-            emitPlatformEvent('structure', command.type, eventLabel, 'info');
+            emitPlatformEvent('structure', command.type, eventLabel, 'info', { entityId: targetEntityId });
           }
           return true;
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Ошибка выполнения команды';
-          emitPlatformEvent('structure', 'command.error', msg, 'error');
+          emitPlatformEvent('structure', 'command.error', msg, 'error', { entityId: targetEntityId });
           get().notify(msg);
           return false;
         }
@@ -275,7 +291,7 @@ export const useCoreStore = create<CoreState>()(
         if (!target) return;
         const compat = canAttachChild(dest?.type ?? null, target.type);
         if (!compat.ok) {
-          emitPlatformEvent('schema', 'move.rejected', compat.reason ?? 'Несовместимые типы', 'warning');
+          emitPlatformEvent('schema', 'move.rejected', compat.reason ?? 'Несовместимые типы', 'warning', { entityId });
           get().notify(compat.reason ?? 'Недопустимое перемещение');
           return;
         }
@@ -291,7 +307,7 @@ export const useCoreStore = create<CoreState>()(
         if (!target) return;
         const compat = canChangeEntityType(target, targetType, draftSnapshot);
         if (!compat.ok) {
-          emitPlatformEvent('schema', 'typeChange.rejected', compat.reason ?? 'Несовместимая смена типа', 'warning');
+          emitPlatformEvent('schema', 'typeChange.rejected', compat.reason ?? 'Несовместимая смена типа', 'warning', { entityId });
           get().notify(compat.reason ?? 'Несовместимая смена типа');
           return;
         }
@@ -308,6 +324,18 @@ export const useCoreStore = create<CoreState>()(
         if (get().dispatch({ type: 'entity.duplicate', entityId, newId }, `Создана копия «${target.name}»`)) {
           get().select(newId);
         }
+      },
+
+      archiveEntity: (entityId) => {
+        const target = get().draftSnapshot.entities[entityId];
+        if (!target) return;
+        get().dispatch({ type: 'entity.archive', entityId }, `Архивирован элемент «${target.name}»`);
+      },
+
+      restoreEntity: (entityId) => {
+        const target = get().draftSnapshot.entities[entityId];
+        if (!target) return;
+        get().dispatch({ type: 'entity.restore', entityId }, `Восстановлен из архива «${target.name}»`);
       },
 
       deleteEntity: (entityId) => {
@@ -329,6 +357,10 @@ export const useCoreStore = create<CoreState>()(
         const typeDef = useExtensionRegistries.getState().entityTypes.find((t) => t.typeKey === entityType);
         if (!typeDef) {
           get().notify(`Неизвестный тип сущности: ${entityType}`);
+          return null;
+        }
+        if (typeDef.enabled === false) {
+          get().notify(`Тип сущности «${typeDef.title}» отключён`);
           return null;
         }
 
@@ -389,6 +421,10 @@ export const useCoreStore = create<CoreState>()(
       insertComponent: (componentKey, targetParentId) => {
         const comp = useExtensionRegistries.getState().components.find((item) => item.componentKey === componentKey);
         if (!comp) return null;
+        if (comp.enabled === false) {
+          get().notify(`Компонент «${comp.title}» отключён в реестре`);
+          return null;
+        }
         const { draftSnapshot, selectedId, activePageId } = get();
 
         let parentId: string | null = targetParentId ?? null;
@@ -451,23 +487,37 @@ export const useCoreStore = create<CoreState>()(
         return report;
       },
 
-      publishDraft: (label, note) => {
-        if (!checkPermission('publish.release', 'Публикация версии')) {
+      publishDraft: (label, note, overridePolicy) => {
+        if (!checkPermission('publish.release', 'Публикация версии', { auditSuccess: true })) {
           return { ok: false, message: 'У вашей роли нет прав на публикацию' };
         }
+        const policy = overridePolicy ?? get().publishPolicy;
         const report = get().runCompatibilityCheck();
+
         if (!report.valid) {
-          const msg = `Публикация отклонена: ${report.errors[0]?.message ?? 'ошибка схемы'}`;
+          const msg = `Публикация заблокирована: ${report.errors[0]?.message ?? 'ошибка схемы'}`;
+          emitPlatformEvent('publish', 'publish.blocked', msg, 'error', { entityId: report.errors[0]?.entityId });
           get().notify(msg);
           return { ok: false, message: msg };
         }
+
+        if (policy === 'strict' && report.warnings.length > 0) {
+          const msg = `Строгая политика блокирует публикацию (${report.warnings.length} предупрежд.): ${report.warnings[0]?.message}`;
+          emitPlatformEvent('publish', 'publish.blockedByPolicy', msg, 'warning', { entityId: report.warnings[0]?.entityId });
+          get().notify(msg);
+          return { ok: false, message: msg };
+        }
+
         const { draftSnapshot, releases } = get();
         const published: CoreSnapshot = {
           ...structuredClone(draftSnapshot),
           entities: Object.fromEntries(
             Object.entries(structuredClone(draftSnapshot.entities)).map(([id, entity]) => [
               id,
-              { ...entity, status: 'published' as const },
+              {
+                ...entity,
+                status: entity.status === 'archived' ? ('archived' as const) : ('published' as const),
+              },
             ]),
           ),
           updatedAt: new Date().toISOString(),
@@ -492,7 +542,7 @@ export const useCoreStore = create<CoreState>()(
       },
 
       rollbackToRelease: (releaseId) => {
-        if (!checkPermission('version.rollback', 'Откат версии')) {
+        if (!checkPermission('version.rollback', 'Откат версии', { auditSuccess: true })) {
           get().notify('Недостаточно прав для отката версии');
           return;
         }
@@ -514,12 +564,14 @@ export const useCoreStore = create<CoreState>()(
       },
 
       addAsset: (asset) => {
+        if (!checkPermission('entity.edit', 'Добавление медиа-ресурса')) return;
         const id = `asset-${Math.random().toString(36).slice(2, 8)}`;
         set((state) => ({ assets: [{ id, ...asset }, ...state.assets] }));
         emitPlatformEvent('core', 'asset.added', `Добавлен медиа-ресурс «${asset.name}»`, 'success');
       },
 
       removeAsset: (id) => {
+        if (!checkPermission('entity.delete', 'Удаление медиа-ресурса')) return;
         set((state) => ({ assets: state.assets.filter((item) => item.id !== id) }));
       },
 
@@ -540,7 +592,7 @@ export const useCoreStore = create<CoreState>()(
     {
       name: 'pqnet-core-store-v2',
       storage: createJSONStorage(() => localStorage),
-      version: 2,
+      version: 3,
       partialize: (state) => ({
         draftSnapshot: state.draftSnapshot,
         publishedSnapshot: state.publishedSnapshot,
@@ -549,6 +601,7 @@ export const useCoreStore = create<CoreState>()(
         selectedId: state.selectedId,
         activePageId: state.activePageId,
         theme: state.theme,
+        publishPolicy: state.publishPolicy,
       }),
       migrate: (persisted) => {
         const data = persisted as Partial<CoreState> | undefined;
@@ -559,6 +612,7 @@ export const useCoreStore = create<CoreState>()(
           ...data,
           draftSnapshot: migratedDraft,
           publishedSnapshot: migratedPublished,
+          publishPolicy: data.publishPolicy ?? 'strict',
         };
       },
     },

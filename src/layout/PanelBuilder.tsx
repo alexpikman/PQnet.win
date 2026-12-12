@@ -3,6 +3,7 @@ import { X, Plus, Layers3 } from 'lucide-react';
 import type { DockSide, PanelDefinition, PanelParameter } from './panelTypes';
 import { usePanelRegistry } from './panelRegistry';
 import { useExtensionRegistries } from '../core/extensions';
+import { checkPermission } from '../core/permissions';
 
 const docks: DockSide[] = ['left', 'right', 'top', 'bottom', 'center'];
 
@@ -37,6 +38,10 @@ export default function PanelBuilder({ onClose, embedded = false }: { onClose: (
 
   const save = () => {
     try {
+      const allowed = checkPermission('registry.manage', 'Создание пользовательской панели', { auditSuccess: true });
+      if (!allowed) {
+        throw new Error('Недостаточно прав для создания типа панели (требуется роль Администратор)');
+      }
       const parsed = JSON.parse(params) as PanelParameter[];
       if (
         !Array.isArray(parsed) ||

@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileText,
   History,
   ImagePlus,
@@ -24,6 +25,7 @@ import type { PanelInstance } from '../layout/panelTypes';
 import { useWorkspaceStore } from '../layout/workspaceStore';
 import { executePlatformAction, resolveDataAdapter } from '../core/runtimeEngines';
 import { computeSnapshotDiff } from '../core/versioning';
+import type { PublishPolicy } from '../core/schemaEngine';
 
 export function PagesPanel() {
   const snapshot = useCoreStore((s) => s.draftSnapshot);
@@ -58,7 +60,9 @@ export function PagesPanel() {
                 {String(page.properties.path ?? '/')} · {page.childIds.length} блок.
               </small>
             </div>
-            <span className="panel-row-meta">{page.status === 'published' ? 'Опубл.' : 'Черн.'}</span>
+            <span className="panel-row-meta">
+              {page.status === 'published' ? 'Опубл.' : page.status === 'archived' ? 'Архив' : 'Черн.'}
+            </span>
           </button>
         ))}
       </div>
@@ -73,8 +77,9 @@ export function ComponentsPanel() {
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return components;
-    return components.filter(
+    const enabledOnly = components.filter((c) => c.enabled !== false);
+    if (!q) return enabledOnly;
+    return enabledOnly.filter(
       (c) =>
         c.title.toLowerCase().includes(q) ||
         c.category.toLowerCase().includes(q) ||
@@ -85,7 +90,7 @@ export function ComponentsPanel() {
   return (
     <div className="panel-module">
       <div className="panel-module-head">
-        <span>Каталог компонентов ({components.length})</span>
+        <span>Каталог компонентов ({filtered.length})</span>
       </div>
       <input
         className="panel-module-search"
@@ -195,12 +200,33 @@ export function AssetsPanel() {
 export function ActivityPanel() {
   const events = useEventStore((s) => s.events);
   const clear = useEventStore((s) => s.clear);
+  const exportLog = useEventStore((s) => s.exportLog);
+  const select = useCoreStore((s) => s.select);
   const [severity, setSeverity] = useState<'all' | EventSeverity>('all');
+  const [query, setQuery] = useState('');
 
-  const filtered = useMemo(
-    () => (severity === 'all' ? events : events.filter((item) => item.severity === severity)),
-    [events, severity],
-  );
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return events.filter((item) => {
+      if (severity !== 'all' && item.severity !== severity) return false;
+      if (!q) return true;
+      return (
+        item.message.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.actorId.toLowerCase().includes(q)
+      );
+    });
+  }, [events, severity, query]);
+
+  const handleExportLog = () => {
+    const blob = new Blob([exportLog()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pqnet-audit-log-${Date.now()}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="panel-module compact-dock-panel">
@@ -224,22 +250,39 @@ export function ActivityPanel() {
             </button>
           ))}
         </div>
-        <button className="panel-mini-btn" onClick={clear}>
-          Очистить
-        </button>
+        <div className="dock-filter-row">
+          <input
+            className="dock-mini-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Поиск по журналу..."
+          />
+          <button className="panel-mini-btn" onClick={handleExportLog} title="Экспорт журнала в JSON">
+            <Download size={12} /> Журнал
+          </button>
+          <button className="panel-mini-btn" onClick={clear}>
+            Очистить
+          </button>
+        </div>
       </div>
       <div className="event-feed">
         {filtered.length === 0 ? (
           <p className="panel-empty-text">Событий в выбранном фильтре пока нет.</p>
         ) : (
           filtered.map((evt) => (
-            <div key={evt.id} className={`event-row severity-${evt.severity}`}>
+            <button
+              key={evt.id}
+              type="button"
+              className={`event-row severity-${evt.severity} ${evt.entityId ? 'clickable' : ''}`}
+              onClick={() => evt.entityId && select(evt.entityId)}
+            >
               <span className="event-time tabular-nums">
                 {new Date(evt.timestamp).toLocaleTimeString('ru-RU')}
               </span>
-              <span className="event-subsystem">{evt.subsystem}</span>
+              <span className="event-subsystem">{evt.category}</span>
+              <span className="event-subsystem">{evt.actorRole}</span>
               <span className="event-msg">{evt.message}</span>
-            </div>
+            </button>
           ))
         )}
       </div>
@@ -249,10 +292,14 @@ export function ActivityPanel() {
 
 export function ConsolePanel() {
   const lastReport = useCoreStore((s) => s.lastReport);
+  const publishPolicy = useCoreStore((s) => s.publishPolicy);
+  const setPublishPolicy = useCoreStore((s) => s.setPublishPolicy);
   const runCompatibilityCheck = useCoreStore((s) => s.runCompatibilityCheck);
   const select = useCoreStore((s) => s.select);
   const role = usePermissionStore((s) => s.role);
+  const actor = usePermissionStore((s) => s.actor);
   const setRole = usePermissionStore((s) => s.setRole);
+  const setActor = usePermissionStore((s) => s.setActor);
 
   return (
     <div className="panel-module compact-dock-panel">
@@ -262,7 +309,26 @@ export function ConsolePanel() {
             <ShieldCheck size={13} /> Проверить совместимость
           </button>
           <label className="console-role-picker">
-            <span>Роль:</span>
+            <span>Политика:</span>
+            <select
+              value={publishPolicy}
+              onChange={(e) => setPublishPolicy(e.target.value as PublishPolicy)}
+            >
+              <option value="strict">Строгая (без предупреждений)</option>
+              <option value="allow-warnings">Допускать предупреждения</option>
+            </select>
+          </label>
+          <label className="console-role-picker">
+            <span>Оператор:</span>
+            <input
+              className="dock-mini-search"
+              value={actor.actorName}
+              onChange={(e) => setActor({ actorId: actor.actorId, actorName: e.target.value })}
+              title="Идентификатор пользователя (клиентский контур до подключения сервера)"
+            />
+          </label>
+          <label className="console-role-picker">
+            <span>Роль (UI-контур):</span>
             <select value={role} onChange={(e) => setRole(e.target.value as PlatformRole)}>
               {(Object.keys(ROLE_LABELS) as PlatformRole[]).map((key) => (
                 <option key={key} value={key}>
@@ -282,12 +348,12 @@ export function ConsolePanel() {
       <div className="event-feed">
         {!lastReport ? (
           <p className="panel-empty-text">
-            Нажмите «Проверить совместимость» для аудита схем, ссылок, иерархии и маршрутов.
+            Нажмите «Проверить совместимость» для аудита обязательных полей, маршрутов, иерархии и зависимостей.
           </p>
         ) : lastReport.errors.length === 0 && lastReport.warnings.length === 0 ? (
           <div className="console-ok-banner">
             <CheckCircle2 size={15} />
-            <span>Схема модели полностью валидна. Конфликтов и битых связей не обнаружено.</span>
+            <span>Схема модели полностью валидна. Обязательные поля, маршруты и связи проверены.</span>
           </div>
         ) : (
           [...lastReport.errors, ...lastReport.warnings].map((issue) => (
@@ -410,7 +476,7 @@ export function CustomDeclarativePanel({ panel }: { panel: PanelInstance }) {
     );
   }
 
-  const { records } = resolveDataAdapter(definition.dataSource ?? 'core.entities', panel.settings);
+  const { records, error } = resolveDataAdapter(definition.dataSource ?? 'core.entities', panel.settings);
 
   return (
     <div className="custom-panel-content">
@@ -452,7 +518,9 @@ export function CustomDeclarativePanel({ panel }: { panel: PanelInstance }) {
         </div>
       ) : null}
 
-      {definition.display === 'count' ? (
+      {error ? (
+        <p className="custom-panel-empty">{error}</p>
+      ) : definition.display === 'count' ? (
         <div className="custom-panel-count">
           <b className="tabular-nums">{records.length}</b>
           <span>записей в источнике · {definition.dataSource}</span>

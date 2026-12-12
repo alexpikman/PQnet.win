@@ -1,9 +1,23 @@
 import { z } from 'zod';
 import { EntitySchema, type CoreSnapshot } from './model';
-import { useExtensionRegistries } from './extensions';
+import {
+  ActionDefinitionSchema,
+  BUILTIN_ACTIONS,
+  BUILTIN_COMPONENTS,
+  BUILTIN_DATA_ADAPTERS,
+  BUILTIN_ENTITY_TYPES,
+  ComponentDefinitionSchema,
+  DataAdapterDefinitionSchema,
+  EntityTypeDefinitionSchema,
+  useExtensionRegistries,
+} from './extensions';
 import { usePanelRegistry } from '../layout/panelRegistry';
+import { PanelDefinitionSchema, WorkspaceSnapshotSchema } from '../layout/panelTypes';
 import { useWorkspaceStore } from '../layout/workspaceStore';
 import { emitPlatformEvent } from './events';
+import { checkPermission } from './permissions';
+import { validateSnapshot, type CompatibilityReport } from './schemaEngine';
+import { validateBundleExtensionDependencies } from './dependencyEngine';
 
 export interface ReleaseRecord {
   id: string;
@@ -66,6 +80,7 @@ export function computeSnapshotDiff(
       const changes: string[] = [];
       if (prev.name !== next.name) changes.push(`Название: «${prev.name}» → «${next.name}»`);
       if (prev.type !== next.type) changes.push(`Тип: ${prev.type} → ${next.type}`);
+      if (prev.status !== next.status) changes.push(`Статус: ${prev.status} → ${next.status}`);
       if (prev.parentId !== next.parentId) changes.push('Изменён родитель');
       if (prev.visible !== next.visible) changes.push(next.visible ? 'Показан' : 'Скрыт');
       if (JSON.stringify(prev.childIds) !== JSON.stringify(next.childIds)) changes.push('Изменён состав/порядок детей');
@@ -114,20 +129,35 @@ export const PlatformBundleSchema = z.object({
     ),
   }),
   extensions: z.object({
-    entityTypes: z.array(z.any()),
-    dataAdapters: z.array(z.any()),
-    actions: z.array(z.any()),
-    components: z.array(z.any()),
+    entityTypes: z.array(EntityTypeDefinitionSchema),
+    dataAdapters: z.array(DataAdapterDefinitionSchema),
+    actions: z.array(ActionDefinitionSchema),
+    components: z.array(ComponentDefinitionSchema),
   }),
-  panels: z.array(z.any()),
-  workspaces: z.object({
-    version: z.literal(1),
-    activeWorkspaceId: z.string(),
-    workspaces: z.array(z.any()),
-  }),
+  panels: z.array(PanelDefinitionSchema),
+  workspaces: WorkspaceSnapshotSchema,
 });
 
 export type PlatformBundle = z.infer<typeof PlatformBundleSchema>;
+
+export interface ImportPreviewReport {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  bundle: PlatformBundle | null;
+  summary: {
+    entitiesCount: number;
+    releasesCount: number;
+    customEntityTypes: number;
+    customAdapters: number;
+    customActions: number;
+    customComponents: number;
+    customPanels: number;
+    workspacesCount: number;
+  };
+  diffs: SnapshotDiffEntry[];
+  schemaReport: CompatibilityReport | null;
+}
 
 export function migrateSnapshotIfNeeded(raw: unknown): CoreSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -185,7 +215,114 @@ export function buildPlatformBundle(params: {
   };
 }
 
-export function parseAndApplyPlatformBundle(
+export function inspectPlatformBundle(
+  jsonText: string,
+  currentDraft?: CoreSnapshot,
+): ImportPreviewReport {
+  const emptySummary = {
+    entitiesCount: 0,
+    releasesCount: 0,
+    customEntityTypes: 0,
+    customAdapters: 0,
+    customActions: 0,
+    customComponents: 0,
+    customPanels: 0,
+    workspacesCount: 0,
+  };
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(jsonText);
+  } catch (err) {
+    return {
+      valid: false,
+      errors: [err instanceof Error ? `Синтаксическая ошибка JSON: ${err.message}` : 'Некорректный JSON'],
+      warnings: [],
+      bundle: null,
+      summary: emptySummary,
+      diffs: [],
+      schemaReport: null,
+    };
+  }
+
+  const validated = PlatformBundleSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    const issueMessages = validated.error.issues
+      .slice(0, 6)
+      .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`);
+    return {
+      valid: false,
+      errors: ['Схема JSON-пакета не прошла строгую проверку:', ...issueMessages],
+      warnings: [],
+      bundle: null,
+      summary: emptySummary,
+      diffs: [],
+      schemaReport: null,
+    };
+  }
+
+  const bundle = validated.data;
+  const mergedEntityTypes = [
+    ...BUILTIN_ENTITY_TYPES,
+    ...bundle.extensions.entityTypes.filter((e) => !e.builtIn),
+  ];
+  const mergedAdapters = [
+    ...BUILTIN_DATA_ADAPTERS,
+    ...bundle.extensions.dataAdapters.filter((a) => !a.builtIn),
+  ];
+  const mergedActions = [
+    ...BUILTIN_ACTIONS,
+    ...bundle.extensions.actions.filter((a) => !a.builtIn),
+  ];
+  const mergedComponents = [
+    ...BUILTIN_COMPONENTS,
+    ...bundle.extensions.components.filter((c) => !c.builtIn),
+  ];
+  const existingBuiltins = usePanelRegistry.getState().definitions.filter((p) => !p.custom);
+  const mergedPanels = [...existingBuiltins, ...bundle.panels.filter((p) => p.custom)];
+
+  const depErrors = validateBundleExtensionDependencies({
+    entityTypes: mergedEntityTypes,
+    dataAdapters: mergedAdapters,
+    actions: mergedActions,
+    components: mergedComponents,
+    panels: mergedPanels,
+  });
+
+  const wsIds = new Set(bundle.workspaces.workspaces.map((w) => w.id));
+  if (!wsIds.has(bundle.workspaces.activeWorkspaceId)) {
+    depErrors.push(`Активное рабочее пространство «${bundle.workspaces.activeWorkspaceId}» отсутствует в списке workspaces`);
+  }
+
+  const schemaReport = validateSnapshot(bundle.core.draftSnapshot, {
+    entityTypes: mergedEntityTypes,
+  });
+
+  const errors = [...depErrors, ...schemaReport.errors.map((e) => e.message)];
+  const warnings = schemaReport.warnings.map((w) => w.message);
+  const diffs = currentDraft ? computeSnapshotDiff(currentDraft, bundle.core.draftSnapshot) : [];
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    bundle,
+    summary: {
+      entitiesCount: Object.keys(bundle.core.draftSnapshot.entities).length,
+      releasesCount: bundle.core.releases.length,
+      customEntityTypes: bundle.extensions.entityTypes.filter((e) => !e.builtIn).length,
+      customAdapters: bundle.extensions.dataAdapters.filter((a) => !a.builtIn).length,
+      customActions: bundle.extensions.actions.filter((a) => !a.builtIn).length,
+      customComponents: bundle.extensions.components.filter((c) => !c.builtIn).length,
+      customPanels: bundle.panels.filter((p) => p.custom).length,
+      workspacesCount: bundle.workspaces.workspaces.length,
+    },
+    diffs,
+    schemaReport,
+  };
+}
+
+export function commitPlatformBundle(
   jsonText: string,
   applyCoreAndTheme: (data: {
     theme: 'pearl' | 'glass';
@@ -193,17 +330,47 @@ export function parseAndApplyPlatformBundle(
     publishedSnapshot: CoreSnapshot | null;
     releases: ReleaseRecord[];
   }) => void,
-): { ok: boolean; message: string } {
+  currentCoreSnapshot?: {
+    theme: 'pearl' | 'glass';
+    draftSnapshot: CoreSnapshot;
+    publishedSnapshot: CoreSnapshot | null;
+    releases: ReleaseRecord[];
+  },
+): { ok: boolean; message: string; errors?: string[] } {
+  if (!checkPermission('io.import', 'Транзакционный импорт JSON-пакета', { auditSuccess: true })) {
+    return { ok: false, message: 'Недостаточно прав для импорта конфигурации (требуется роль Администратор)' };
+  }
+
+  const preview = inspectPlatformBundle(jsonText, currentCoreSnapshot?.draftSnapshot);
+  if (!preview.valid || !preview.bundle) {
+    const firstErr = preview.errors[0] ?? 'Пакет не прошёл проверку целостности';
+    emitPlatformEvent('io', 'io.importRejected', firstErr, 'error');
+    return { ok: false, message: firstErr, errors: preview.errors };
+  }
+
+  const bundle = preview.bundle;
+
+  // Transactional checkpoint before mutating any store
+  const extState = useExtensionRegistries.getState();
+  const prevExtensions = {
+    entityTypes: structuredClone(extState.entityTypes),
+    dataAdapters: structuredClone(extState.dataAdapters),
+    actions: structuredClone(extState.actions),
+    components: structuredClone(extState.components),
+  };
+  const panelState = usePanelRegistry.getState();
+  const prevPanels = structuredClone(panelState.definitions);
+  const wsState = useWorkspaceStore.getState();
+  const prevWorkspaces = {
+    version: 1 as const,
+    activeWorkspaceId: wsState.activeWorkspaceId,
+    workspaces: structuredClone(wsState.workspaces),
+  };
+
   try {
-    const parsedJson = JSON.parse(jsonText);
-    const validated = PlatformBundleSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      return { ok: false, message: 'Некорректная структура JSON-пакета PQnet' };
-    }
-    const bundle = validated.data;
-    useExtensionRegistries.getState().replaceCustomExtensions(bundle.extensions);
-    usePanelRegistry.getState().replaceCustomPanels(bundle.panels);
-    useWorkspaceStore.getState().importSnapshot(bundle.workspaces);
+    extState.replaceCustomExtensions(bundle.extensions);
+    panelState.replaceCustomPanels(bundle.panels);
+    wsState.importSnapshot(bundle.workspaces);
 
     applyCoreAndTheme({
       theme: bundle.theme,
@@ -212,11 +379,25 @@ export function parseAndApplyPlatformBundle(
       releases: bundle.core.releases,
     });
 
-    emitPlatformEvent('io', 'io.bundleImported', 'Конфигурация платформы импортирована из JSON-пакета', 'success');
+    emitPlatformEvent(
+      'io',
+      'io.bundleImported',
+      `Транзакционный импорт завершён (${preview.summary.entitiesCount} сущн., ${preview.summary.workspacesCount} простр.)`,
+      'success',
+    );
     return { ok: true, message: 'Пакет конфигурации успешно импортирован' };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Ошибка разбора JSON';
-    emitPlatformEvent('io', 'io.importFailed', msg, 'error');
+    // Guaranteed atomic rollback of all stores on any error
+    try {
+      extState.replaceCustomExtensions(prevExtensions);
+      panelState.replaceCustomPanels(prevPanels);
+      wsState.importSnapshot(prevWorkspaces);
+      if (currentCoreSnapshot) applyCoreAndTheme(currentCoreSnapshot);
+    } catch {
+      // rollback safeguard
+    }
+    const msg = err instanceof Error ? err.message : 'Ошибка транзакции импорта — выполнен откат';
+    emitPlatformEvent('io', 'io.importRolledBack', msg, 'error');
     return { ok: false, message: msg };
   }
 }
