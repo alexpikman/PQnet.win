@@ -7,7 +7,7 @@
 | Документ | Назначение | Владеет темами |
 |---|---|---|
 | [Architecture Decision Records](./architecture-decisions.md) | Реестр принятых архитектурных решений | Обязательные решения ADR-001–ADR-008, их статус, последствия и правила изменения |
-| [Core Architecture](./architecture.md) | Архитектура существующего клиентского Core | Подсистемы текущего Core, их границы, фактические extension points и тесты |
+| [Core Architecture](./architecture.md) | Архитектура Core и клиентских подсистем | Структурные примитивы, внутренние подсистемы и extension points; подтверждение реализации ведётся отдельно |
 | [Module Standard](./module-system-specification.md) | Нормативная спецификация модульной платформы | Контракты модулей, Module API/Host, ProjectScope, profiles, manifest, lifecycle, isolation, integration |
 | [Project Overview](./project-overview.md) | Краткий обзор проекта | Назначение платформы, верхнеуровневая модель и ссылки на документы-владельцы |
 | [Implementation Status](./implementation-status.md) | Реестр фактического состояния реализации | Реализовано, частично реализовано, не подтверждено; доказательства и commit для Verified |
