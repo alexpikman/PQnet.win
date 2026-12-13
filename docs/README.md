@@ -9,10 +9,10 @@
 | [Architecture Decision Records](./architecture-decisions.md) | Реестр принятых архитектурных решений | Обязательные решения ADR-001–ADR-008, их статус, последствия и правила изменения |
 | [Core Architecture](./architecture.md) | Архитектура существующего клиентского Core | Подсистемы текущего Core, их границы, фактические extension points и тесты |
 | [Module Standard](./module-system-specification.md) | Нормативная спецификация модульной платформы | Контракты модулей, Module API/Host, ProjectScope, profiles, manifest, lifecycle, isolation, integration |
-| [Project Overview](./project-overview.md) | Краткий обзор проекта и его состояния | Назначение платформы, верхнеуровневая модель, подтверждённое состояние кода и ограничения |
+| [Project Overview](./project-overview.md) | Краткий обзор проекта | Назначение платформы, верхнеуровневая модель и ссылки на документы-владельцы |
 | [Implementation Status](./implementation-status.md) | Реестр фактического состояния реализации | Реализовано, частично реализовано, не подтверждено; доказательства и commit для Verified |
 | [Vision & Deployment Architecture](./vision-and-deployment-architecture.md) | Целевая архитектура платформы и развёртывания | Studio, Control Plane, Runtime, домены, доставка, публикация и эксплуатационная модель |
-| [Workspace & Extension Engine](./workspace-engine.md) | Детали подсистемы рабочего пространства | Панели, раскладки, Extension Studio и локальное хранение workspace |
+| [Workspace Engine](./workspace-engine.md) | Детали подсистемы рабочего пространства | Панели, раскладки, локальное состояние и граница Extension Studio |
 | [Roadmap](./roadmap.md) | Единственный план реализации | Порядок работ, зависимости, статусы и критерии приёмки |
 
 ## Иерархия нормативности
@@ -35,6 +35,7 @@
 - **Implemented** — соответствующий механизм присутствует в коде.
 - **Verified** — реализация подтверждена автоматическими проверками или воспроизводимой процедурой приёмки.
 - **Planned** — реализация ещё предстоит.
+- **Not verified** — данных недостаточно, чтобы подтвердить текущее состояние на конкретном commit.
 
 Не использовать один статус вместо другого. В частности, принятый ADR не закрывает этап реализации, а наличие локального клиентского аналога не подтверждает серверную реализацию.
 
@@ -58,4 +59,4 @@
 6. [Vision & Deployment Architecture](./vision-and-deployment-architecture.md) для целевой серверной системы.
 7. [Implementation Status](./implementation-status.md) для текущего состояния и доказательств.
 8. [Roadmap](./roadmap.md) для последовательности реализации.
-9. [Workspace & Extension Engine](./workspace-engine.md) при работе с соответствующей подсистемой.
+9. [Workspace Engine](./workspace-engine.md) при работе с соответствующей подсистемой.
