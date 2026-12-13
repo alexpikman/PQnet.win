@@ -1,8 +1,10 @@
 # PQnet Workspace & Extension Engine
 
+> **Роль документа:** описание конкретной подсистемы текущей клиентской Studio. Он не задаёт отдельную архитектуру модулей или распределённую событийную систему. Статусы серверных механизмов определяются [Project Overview](./project-overview.md) и [Roadmap](./roadmap.md).
+
 ## Архитектура рабочего пространства
 
-Слой рабочего пространства управляет оболочкой студии независимо от контентного ядра (`CoreSnapshot`), но интегрируется с ним через единую шину событий, `DependencyEngine` и контракты реестров.
+Слой рабочего пространства управляет оболочкой Studio независимо от контентного ядра (`CoreSnapshot`). Он использует `DependencyEngine` и контракты реестров; локальные события и журнал аудита не следует называть распределённой Event Bus. Нормативная архитектура Core описана в [architecture.md](./architecture.md), а границы будущей модульной платформы — в [module-system-specification.md](./module-system-specification.md).
 
 - **Panel Registry (`src/layout/panelRegistry.ts`)** хранит определения встроенных и пользовательских панелей со строгими схемами `PanelDefinitionSchema`.
 - **Panel Renderers (`src/panels/panelRenderers.tsx`)** связывает типы панелей с модульными компонентами без изменения `App.tsx`.
