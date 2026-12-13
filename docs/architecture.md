@@ -45,18 +45,3 @@ PQnet Core должен поддерживать не только неболь�
 
 
 Полная спецификация модульной платформы, включая Build/Export Pipeline, ProjectScope, ModuleConfig, Event Bus, HTML/CSS isolation, runtime compatibility, quotas, timeouts и security model, вынесена в [PQnet Module Standard](./module-system-specification.md). Документ отдельно помечает реализованные, частично реализованные и будущие механизмы.
-
-
-## Нормативные архитектурные границы
-
-Принятые решения и их статус ведутся в [Architecture Decision Records](./architecture-decisions.md). Для реализации обязательны следующие инварианты:
-
-- **ProjectScope:** `tenantId`, `projectId`, `siteId`, `environmentId`, `actorId`, `requestId` выдаются/подписываются Control Plane или Module Host после аутентификации. Контекст нельзя принимать из произвольного JSON или изменять внутри модуля.
-- **Совместное проектирование:** серверная модель tenant/project/site, Module API и Module Host проектируются вместе. Host не реализуется поверх не-scoped API.
-- **Профили публикации:** Static, Hybrid и Server имеют разные возможности. Publish Gate блокирует модуль, требующий более высокий профиль; повышение допускается только после явного подтверждения администратора и полной пересборки.
-- **Границы Entity:** Core владеет структурными примитивами сайта и навигации. Доменные сущности и бизнес-правила принадлежат модулям и регистрируются через контракты.
-- **Источник истины:** GitHub — исходный код; серверный Control Plane — проекты и релизы; Release Registry — активный артефакт сайта. Proxy/Server Mode меняет только доставку Studio UI.
-- **Module Runtime:** серверные модули запускаются в контейнерных пулах по группам доверия; доступ к БД, файлам и секретам только через scoped API/capabilities. Внутри одного хоста Host↔Runtime использует защищённый HTTP поверх Unix Domain Socket, между хостами — mTLS. На tenant/site действуют отдельные concurrency/queue/resource quotas, deadlines и circuit breakers.
-- **CI:** build, TypeScript, unit/integration и contract tests обязательны для PR и основной ветки; миграции и security checks входят в pipeline до запуска крупных бизнес-модулей.
-
-Эти положения являются целевой архитектурой, а не утверждением о наличии готовых серверных компонентов в текущем клиентском приложении.

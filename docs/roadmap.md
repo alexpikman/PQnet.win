@@ -1,7 +1,5 @@
 # PQnet Studio roadmap
 
-> Нормативные архитектурные решения: [Architecture Decision Records](./architecture-decisions.md). При расхождении с обзорными формулировками применяются принятые ADR.
-
 ## Этап 1 — Foundation
 - [x] React + TypeScript + Vite + Zustand
 - [x] Гибридная сетка панелей и док-зоны
@@ -40,10 +38,6 @@
 - [ ] Серверный аудит и развёртывание отдельных клиентских порталов
 
 
-## Нормативные архитектурные решения
-
-Перед началом этапов 5–7 обязательны решения из [Architecture Decision Records](./architecture-decisions.md). Порядок реализации фиксируется так: сначала общий контракт tenant/project/site/environment и подписанный ProjectScope вместе с серверной моделью, Module API и Module Host; затем профили сборки и Publish Gate; после этого изоляция Runtime, миграции и полноценные бизнес-модули. Нельзя начинать реализацию Host на временном несогласованном scope или подключать модуль без проверки его минимального build profile.
-
 ## Связанный архитектурный документ
 
 Полная целевая картина платформы и инфраструктуры описана в [Общей концепции и целевой архитектуре PQnet](./vision-and-deployment-architecture.md).
@@ -80,20 +74,15 @@
 ### Обязательные инфраструктурные контракты модулей (до первого крупного бизнес-модуля)
 
 - [ ] Утвердить Module Manifest, Module API, SemVer, capabilities и диапазоны совместимости
-- [ ] Спроектировать вместе серверную модель tenant/project/site/environment, ProjectScope, Module API и Module Host
-- [ ] Выдавать подписанный неизменяемый ProjectScope на границе Control Plane/Module Host; запретить доверие к клиентскому/module JSON-контексту
-- [ ] Добавить тесты подмены контекста, replay/expired token и межпроектной изоляции
+- [ ] Ввести обязательный `SiteContext / ProjectScope` во все операции и API, добавить тесты межпроектной изоляции
 - [ ] Реализовать проектную и средовую `ModuleConfig` со схемами, defaults, версиями и миграциями
 - [ ] Разделить Event Engine (аудит-журнал) и типизированный Event Bus (pub/sub, retries, idempotency, dead-letter, outbox)
-- [ ] Реализовать Build / Export Pipeline с явными профилями Static / Hybrid / Server, dependency graph и build manifest
-- [ ] В Publish Gate блокировать публикацию при несовместимом профиле; разрешать смену профиля только после явного подтверждения и пересборки
+- [ ] Реализовать Build / Export Pipeline: dependency graph, static HTML / shared runtime / server runtime, build manifest и проверку состава бандла
 - [ ] Определить UI slots, mount lifecycle, CSS scoping, JS/CSP policy и sandbox для недоверенных UI-модулей
 - [ ] Ввести build/runtime compatibility contract, runtime version checks, пересборку и rollback несовместимых артефактов
 - [ ] Реализовать server-side permissions, secret store, module isolation и минимальные capabilities
-- [ ] Запускать серверные модули в контейнерных группах доверия с HTTP/Unix socket или mTLS transport, изоляцией сети и per-tenant/site квотами
 - [ ] Добавить module data ownership, миграции, backup/restore и безопасное удаление данных
 - [ ] Ввести observability по `projectId + moduleId`, request/correlation IDs, redaction, quotas, rate limits, timeouts и concurrency limits
 - [ ] Добавить контрактные тесты модулей: scope, permissions, lifecycle, migration, event delivery, build, isolation и runtime compatibility
-- [ ] Сделать CI обязательным для unit/integration, contract, migration и security checks; блокировать релиз при провале обязательных проверок
 
 Полный порядок и критерии приёмки описаны в [PQnet Module Standard](./module-system-specification.md). Интернет-магазин и AI Integration начинаются после прохождения минимального набора этих контрактов.
