@@ -34,10 +34,10 @@ function prepareMarkdown(markdown: string, documentIndex: number, allDocs: DocFi
   });
   parsed.body.querySelectorAll('a[href]').forEach((anchor) => {
     const href = anchor.getAttribute('href') || '';
-    const match = href.match(/(?:^|\\/)([^/#?]+\\.md)(?:#[^?]*)?$/i);
-    if (match) {
-      const targetIndex = allDocs.findIndex((doc) => doc.path.endsWith(`/${match[1]}`));
-      if (targetIndex >= 0) anchor.setAttribute('href', `#doc-${targetIndex}`);
+    const fileName = href.split(/[?#]/)[0].split('/').pop() || '';
+    if (fileName.toLowerCase().endsWith('.md')) {
+      const targetIndex = allDocs.findIndex((doc) => doc.path.endsWith(`/${fileName}`));
+      if (targetIndex >= 0) anchor.setAttribute('href', `#documentation-${targetIndex}`);
     }
   });
   return DOMPurify.sanitize(parsed.body.innerHTML, {
