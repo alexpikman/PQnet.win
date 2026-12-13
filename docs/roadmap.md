@@ -69,3 +69,20 @@
 - [ ] Предусмотреть возможность частного/публичного каталога модулей после появления стабильного контракта
 
 Модули должны оставаться отдельными версионируемыми пакетами. Их установка не должна требовать изменения Core под каждый новый продукт, а отключение не должно автоматически удалять принадлежащие модулю данные.
+
+
+### Обязательные инфраструктурные контракты модулей (до первого крупного бизнес-модуля)
+
+- [ ] Утвердить Module Manifest, Module API, SemVer, capabilities и диапазоны совместимости
+- [ ] Ввести обязательный `SiteContext / ProjectScope` во все операции и API, добавить тесты межпроектной изоляции
+- [ ] Реализовать проектную и средовую `ModuleConfig` со схемами, defaults, версиями и миграциями
+- [ ] Разделить Event Engine (аудит-журнал) и типизированный Event Bus (pub/sub, retries, idempotency, dead-letter, outbox)
+- [ ] Реализовать Build / Export Pipeline: dependency graph, static HTML / shared runtime / server runtime, build manifest и проверку состава бандла
+- [ ] Определить UI slots, mount lifecycle, CSS scoping, JS/CSP policy и sandbox для недоверенных UI-модулей
+- [ ] Ввести build/runtime compatibility contract, runtime version checks, пересборку и rollback несовместимых артефактов
+- [ ] Реализовать server-side permissions, secret store, module isolation и минимальные capabilities
+- [ ] Добавить module data ownership, миграции, backup/restore и безопасное удаление данных
+- [ ] Ввести observability по `projectId + moduleId`, request/correlation IDs, redaction, quotas, rate limits, timeouts и concurrency limits
+- [ ] Добавить контрактные тесты модулей: scope, permissions, lifecycle, migration, event delivery, build, isolation и runtime compatibility
+
+Полный порядок и критерии приёмки описаны в [PQnet Module Standard](./module-system-specification.md). Интернет-магазин и AI Integration начинаются после прохождения минимального набора этих контрактов.
