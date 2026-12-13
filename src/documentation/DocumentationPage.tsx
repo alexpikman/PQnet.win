@@ -1,6 +1,4 @@
 import { useMemo, useState } from 'react';
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import { BookOpen, Download, FileText, Search, X } from 'lucide-react';
 
 type DocumentationPageProps = { onClose: () => void };
@@ -20,30 +18,126 @@ const escapeHtml = (value: string) =>
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[char] ?? char);
 
-function prepareMarkdown(markdown: string, documentIndex: number, allDocs: DocFile[]) {
-  const rendered = marked.parse(markdown, { gfm: true, breaks: false }) as string;
-  const parsed = new DOMParser().parseFromString(rendered, 'text/html');
-  const used = new Set<string>();
-  parsed.body.querySelectorAll('h1,h2,h3,h4').forEach((heading) => {
-    const base = slugify(heading.textContent || 'section') || 'section';
-    let id = base;
-    let suffix = 2;
-    while (used.has(id)) id = `${base}-${suffix++}`;
-    used.add(id);
-    heading.id = `doc-${documentIndex}-${id}`;
-  });
-  parsed.body.querySelectorAll('a[href]').forEach((anchor) => {
-    const href = anchor.getAttribute('href') || '';
-    const fileName = href.split(/[?#]/)[0].split('/').pop() || '';
-    if (fileName.toLowerCase().endsWith('.md')) {
+function renderInline(source: string, allDocs: DocFile[]) {
+  const tokens: string[] = [];
+  const hold = (html: string) => {
+    const key = `@@PQNET_TOKEN_${tokens.length}@@`;
+    tokens.push(html);
+    return key;
+  };
+  let text = source.replace(/`([^`]+)`/g, (_match, code: string) =>
+    hold(`<code>${escapeHtml(code)}</code>`),
+  );
+  text = text.replace(/!?\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (match, label: string, rawHref: string, title?: string) => {
+    if (match.startsWith('!')) return escapeHtml(label);
+    let href = rawHref;
+    if (href.toLowerCase().endsWith('.md') || href.includes('.md#')) {
+      const fileName = href.split(/[?#]/)[0].split('/').pop() || '';
       const targetIndex = allDocs.findIndex((doc) => doc.path.endsWith(`/${fileName}`));
-      if (targetIndex >= 0) anchor.setAttribute('href', `#documentation-${targetIndex}`);
+      if (targetIndex >= 0) href = `#documentation-${targetIndex}`;
     }
+    const safe = /^(https?:|mailto:|#)/i.test(href);
+    if (!safe) return escapeHtml(label);
+    const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+    const external = /^https?:/i.test(href) ? ' target="_blank" rel="noopener noreferrer"' : '';
+    return hold(`<a href="${escapeHtml(href)}"${titleAttr}${external}>${escapeHtml(label)}</a>`);
   });
-  return DOMPurify.sanitize(parsed.body.innerHTML, {
-    USE_PROFILES: { html: true },
-    ADD_ATTR: ['target', 'rel'],
-  });
+  text = escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  return text.replace(/@@PQNET_TOKEN_(\d+)@@/g, (_match, index: string) => tokens[Number(index)] || '');
+}
+
+function renderMarkdown(markdown: string, documentIndex: number, allDocs: DocFile[]) {
+  const lines = markdown.replace(/\r/g, '').split('\n');
+  const output: string[] = [];
+  const used = new Set<string>();
+  const isTableRow = (line: string) => /^\s*\|.*\|\s*$/.test(line);
+  const isList = (line: string) => /^\s*(?:[-*+] |\d+\. )/.test(line);
+  const isBlockStart = (line: string) =>
+    /^\s*(?:#{1,6} |\`\`\`|>|[-*_]{3,}\s*$)/.test(line) || isList(line) || isTableRow(line);
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) { index += 1; continue; }
+
+    const fence = line.match(/^\s*\`\`\`([\w-]*)\s*$/);
+    if (fence) {
+      const code: string[] = [];
+      index += 1;
+      while (index < lines.length && !/^\s*\`\`\`\s*$/.test(lines[index])) code.push(lines[index++]);
+      if (index < lines.length) index += 1;
+      output.push(`<pre><code${fence[1] ? ` class="language-${escapeHtml(fence[1])}"` : ''}>${escapeHtml(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const depth = heading[1].length;
+      const title = heading[2].replace(/\*\*/g, '').replace(/`/g, '');
+      const base = slugify(title) || 'section';
+      let id = base;
+      let suffix = 2;
+      while (used.has(id)) id = `${base}-${suffix++}`;
+      used.add(id);
+      output.push(`<h${depth} id="doc-${documentIndex}-${id}">${renderInline(heading[2], allDocs)}</h${depth}>`);
+      index += 1;
+      continue;
+    }
+
+    if (/^\s*([-*_])\1\1+\s*$/.test(line)) {
+      output.push('<hr>');
+      index += 1;
+      continue;
+    }
+
+    if (line.trim().startsWith('>')) {
+      const quote: string[] = [];
+      while (index < lines.length && lines[index].trim().startsWith('>')) {
+        quote.push(lines[index].replace(/^\s*>\s?/, ''));
+        index += 1;
+      }
+      output.push(`<blockquote><p>${renderInline(quote.join(' '), allDocs)}</p></blockquote>`);
+      continue;
+    }
+
+    if (isTableRow(line) && index + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[index + 1])) {
+      const headers = cells(line);
+      index += 2;
+      const rows: string[][] = [];
+      while (index < lines.length && isTableRow(lines[index])) rows.push(cells(lines[index++]));
+      output.push(`<table><thead><tr>${headers.map((cell) => `<th>${renderInline(cell, allDocs)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_header, cellIndex) => `<td>${renderInline(row[cellIndex] || '', allDocs)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      continue;
+    }
+
+    if (isList(line)) {
+      const ordered = /^\s*\d+\. /.test(line);
+      const items: string[] = [];
+      while (index < lines.length && isList(lines[index]) && /^\s*\d+\. /.test(lines[index]) === ordered) {
+        const item = lines[index].replace(/^\s*(?:[-*+] |\d+\. )/, '');
+        const task = item.match(/^\[([ xX])\]\s*(.*)$/);
+        items.push(task
+          ? `<li><input type="checkbox" disabled${task[1].toLowerCase() === 'x' ? ' checked' : ''}> ${renderInline(task[2], allDocs)}</li>`
+          : `<li>${renderInline(item, allDocs)}</li>`);
+        index += 1;
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      output.push(`<${tag}>${items.join('')}</${tag}>`);
+      continue;
+    }
+
+    const paragraph: string[] = [line.trim()];
+    index += 1;
+    while (index < lines.length && lines[index].trim() && !isBlockStart(lines[index])) {
+      paragraph.push(lines[index].trim());
+      index += 1;
+    }
+    output.push(`<p>${renderInline(paragraph.join(' '), allDocs)}</p>`);
+  }
+  return output.join('\n');
 }
 
 function makeStandaloneHtml(docs: DocFile[], rendered: string[]) {
