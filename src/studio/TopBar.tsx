@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  BookOpen,
   Puzzle,
   Redo2,
   Rocket,
@@ -25,9 +26,10 @@ import {
 
 interface Props {
   onOpenExtensions: () => void;
+  onOpenDocumentation: () => void;
 }
 
-export default function TopBar({ onOpenExtensions }: Props) {
+export default function TopBar({ onOpenExtensions, onOpenDocumentation }: Props) {
   const draft = useCoreStore((s) => s.draftSnapshot);
   const published = useCoreStore((s) => s.publishedSnapshot);
   const releases = useCoreStore((s) => s.releases);
@@ -116,6 +118,11 @@ export default function TopBar({ onOpenExtensions }: Props) {
           </div>
 
           <WorkspaceSwitcher onOpenExtensions={onOpenExtensions} />
+
+          <button className="topbar-ghost-btn" onClick={onOpenDocumentation}>
+            <BookOpen size={14} />
+            <span>Документация</span>
+          </button>
 
           <div className="io-dropdown-wrap">
             <button className="topbar-ghost-btn" onClick={() => setIoMenuOpen((v) => !v)}>
