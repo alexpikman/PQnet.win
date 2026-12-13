@@ -52,39 +52,32 @@ Pipeline получает:
 
 Pipeline формирует dependency graph и manifest сборки. В бандл включаются только необходимые UI-компоненты, стили, клиентские адаптеры и действия, разрешённые для браузера. Серверные действия, секреты, платежные credentials, приватные данные и серверные адаптеры никогда не попадают в клиентский бандл.
 
-Результат сборки должен включать:
-- HTML и связанные assets;
-- build manifest;
-- список включённых модулей и их точных версий;
-- версию build contract и runtime API;
-- content hashes / integrity metadata;
-- карту зависимостей;
-- отчёт Publish Gate и результат сборки.
+Поддерживаются три профиля:
+1. **Static:** автономные HTML/CSS/JS/assets без обязательного PQnet Runtime. Динамические операции допустимы только через явно объявленные внешние API с их собственной авторизацией и CORS policy.
+2. **Hybrid:** статическая HTML-оболочка подключает общий версионируемый клиентский PQnet Runtime как JS-бандл по immutable versioned URL; CDN может доставлять Runtime и content-hashed assets. Runtime обращается к серверному API для динамических данных и операций. Идентичность пользователя устанавливается через защищённую сессию или короткоживущий access token. Сервер формирует ProjectScope после проверки сессии/token; браузер не назначает доверенный scope.
+3. **Server:** запрос обслуживается серверным Runtime, который может выполнять SSR и серверные модули в пределах выданных capabilities и ProjectScope.
 
-Поддерживаются стратегии:
-1. автономная статическая страница;
-2. HTML с общим подключаемым runtime;
-3. серверный runtime / server-rendered страница.
+Результат сборки должен включать HTML/assets, Build Manifest, точные версии модулей, `buildContractVersion`, `coreApiVersion`, `moduleApiVersion`, версию Runtime и compatibility range для Hybrid, content hashes/integrity metadata, build ID, карту зависимостей и отчёт Publish Gate. Для Hybrid HTML ссылается на точную версию Runtime и integrity metadata. Runtime и immutable assets могут кэшироваться на CDN длительно; HTML и manifest используют короткий TTL/revalidation. Сборка воспроизводима по одному и тому же snapshot, конфигурации и версиям зависимостей.
 
-Tree-shaking и dependency pruning должны удалять неиспользуемые части, но не ломать динамические зависимости. Сборка воспроизводима по одному и тому же snapshot, конфигурации и версиям зависимостей.
+### 3.2. ProjectScope / SiteContext
 
-### 3.2. SiteContext / ProjectScope
-
-Все операции Core и Module API должны выполняться в явном контексте проекта. Минимальный контекст:
+Все операции Core и Module API выполняются в явном контексте проекта. Используется единый канонический контракт ADR-001:
 
 ```ts
-interface SiteContext {
+export type EnvironmentId = 'development' | 'staging' | 'production';
+
+export interface ProjectScope {
+  tenantId: string;
   projectId: string;
   siteId: string;
-  environment: 'development' | 'preview' | 'production';
+  environmentId: EnvironmentId;
   actorId: string;
   requestId: string;
+  correlationId?: string;
 }
 ```
 
-Контекст передаётся явно или через проверяемый серверный request context, но не определяется из произвольного значения клиента без проверки. Для чтения/изменения сущностей, конфигурации, разрешений, событий, рендеринга, файлов, секретов и действий контекст обязателен.
-
-Каждый запрос проверяет, что actor имеет доступ к projectId/siteId, а модуль установлен и включён в этом проекте. Нельзя полагаться на фильтрацию только в UI. Ключи хранения и индексы должны включать tenant/project scope там, где данные принадлежат проекту.
+Для preview builds используется build/deployment metadata, а не альтернативное значение environment. ProjectScope передаётся явно или через проверяемый серверный request context, но не определяется из произвольного значения клиента без проверки. Control Plane или доверенный Module Host формирует/подписывает scope после проверки пользовательской сессии либо module credential. Получатель проверяет issuer, audience, подпись, срок действия и requestId. Модуль не может переопределить tenantId, projectId, siteId, environmentId или actorId. Каждый запрос проверяет доступ actor к tenant/project/site/environment и то, что модуль установлен и включён в соответствующем проекте. Контекст обязателен для сущностей, конфигурации, разрешений, событий, рендеринга, файлов, секретов и действий.
 
 ### 3.3. ModuleConfig на уровне проекта
 
@@ -152,8 +145,12 @@ UI-модуль не должен непреднамеренно ломать с
 
 При запросе страницы Runtime проверяет совместимость артефакта с текущими контрактами. Нельзя молча обслуживать HTML, который несовместим с runtime.
 
+Для Hybrid HTML указывает точный versioned URL клиентского Runtime и integrity/hash. Runtime может доставляться через CDN по immutable URL; его версия не должна незаметно подменяться плавающим `latest`. API устанавливает пользовательскую идентичность по защищённой сессии или короткоживущему токену и самостоятельно формирует/проверяет ProjectScope. Клиентский SiteContext не является источником доверия. Build Manifest фиксирует `buildContractVersion`, `coreApiVersion`, `moduleApiVersion`, runtime version/compatibility range, точные версии модулей и hash артефакта.
+
+Если HTML и Runtime несовместимы, Runtime не выполняет несовместимый код и не подменяет API молча. Запрос блокируется безопасным compatibility response; Deployment Manager инициирует пересборку либо оператор возвращает activeRelease на предыдущий совместимый релиз.
+
 Политики:
-- поддерживаемая обратная совместимость;
+- поддерживаемая обратная совместимость в явно ограниченном диапазоне;
 - предупреждение о скором прекращении поддержки;
 - блокировка несовместимого артефакта;
 - автоматическая или запланированная пересборка;
@@ -167,8 +164,9 @@ Runtime должен поддерживать ограниченное окно 
 Все вызовы модулей и внешних интеграций должны быть наблюдаемы и ограничены.
 
 Для каждой операции фиксируются:
-- `projectId`, `siteId`, `moduleId`, module version;
-- actor, request/correlation ID;
+- `tenantId`, `projectId`, `siteId`, `environmentId`;
+- `moduleId`, module version, `actorId`;
+- `requestId` и при наличии `correlationId`;
 - operation/event name;
 - результат, latency, error category;
 - объём потреблённых ресурсов и квоты, если применимо.
@@ -225,7 +223,11 @@ Runtime должен поддерживать ограниченное окно 
 
 Установка пакета должна включать проверку схемы манифеста, происхождения, подписи/checksum, совместимости, зависимостей и запрашиваемых прав. До активации показывается план изменений.
 
-Нужно различать доверенные first-party модули, проверенные сторонние модули и локальные/private модули. Для стороннего серверного кода требуется изоляция процесса/контейнера или иной security boundary. Регистрация в реестре сама по себе не является sandbox.
+Нужно различать доверенные first-party модули, проверенные сторонние модули и локальные/private модули. Сам факт регистрации в реестре не является sandbox.
+
+**Серверный код, который PQnet самостоятельно размещает и исполняет**, независимо от языка (Node.js/TypeScript, Python, Go и др.), упаковывается в OCI-совместимый контейнер и запускается в изолированном пуле по группам доверия согласно ADR-006. Минимальные требования: non-root, read-only root filesystem, ограниченные Linux capabilities, seccomp/AppArmor или эквивалент, лимиты CPU/RAM/PID и временного диска, запрет доступа к host filesystem и Docker socket, egress deny-by-default с allowlist конкретных адресов/портов. Доступ к данным и секретам только через scoped API/capabilities и короткоживущие credentials.
+
+**Внешний код, который PQnet не размещает** (SaaS, API стороннего провайдера, отдельное приложение, сервис на VPS владельца или удалённый агент), не помещается в контейнеры PQnet. Для него применяется сетевой контракт на gateway boundary: HTTPS/TLS, при необходимости mTLS, OAuth 2.0/OIDC или HMAC-подпись webhook с проверкой timestamp/nonce и защитой от replay; проверка ProjectScope, scoped credentials из Secret Store, endpoint allowlist, rate/concurrency limits, deadlines, ограниченные идемпотентные retries, circuit breaker и аудит. SSH/SFTP разрешается отдельно для явно делегированных административных операций.
 
 ### 4.4. Владение данными и удаление
 
@@ -304,19 +306,11 @@ pqnet-module-example/
 
 Каждый проект имеет независимый набор активных модулей, конфигурацию, данные, версии и опубликованные сборки. Общие платформенные сервисы используются через scoped API.
 
-## 8. Приоритет реализации
+## 8. Порядок реализации
 
-1. Зафиксировать Module Manifest, Module API, semver и capability model.
-2. Ввести SiteContext/ProjectScope и тесты изоляции проектов.
-3. Реализовать Module Host и lifecycle для доверенных модулей.
-4. Добавить ModuleConfig, secret references и server-side permission enforcement.
-5. Спроектировать Event Bus отдельно от журнала аудита.
-6. Реализовать module data ownership и миграции.
-7. Реализовать HTML slots, CSS/JS isolation и CSP.
-8. Реализовать Build / Export Pipeline и build manifest.
-9. Ввести runtime/build compatibility и атомарную пересборку/rollback.
-10. Добавить observability, quotas, timeouts и security tests.
-11. Подключить первый тестовый модуль, затем E-commerce и AI Integration.
+Единственный канонический порядок этапов PQnet находится в [`docs/roadmap.md`](./roadmap.md). Этот стандарт не вводит отдельную конкурирующую нумерацию. Для модульной подсистемы применяются соответствующие этапы дорожной карты: контракты и ProjectScope, серверный Control Plane, Module Host и sandbox, конфигурация/права/секреты, Event Bus, Build Pipeline, Runtime/публикация, независимые тестовые интеграции и только затем бизнес-модули.
+
+Нормативные зависимости определяются ADR-001–ADR-008; дорожная карта указывает, какие решения должны быть реализованы и проверены на каждом этапе.
 
 ## 9. Критерий готовности стандарта
 
@@ -374,17 +368,28 @@ Integration Layer — логический слой платформы, а не 
 
 Реализация может использовать стандартный API gateway, service discovery, брокер сообщений, контейнерный runtime, identity provider и другие существующие компоненты. Конкретный продукт выбирается отдельным техническим решением. Integration Layer не должен копировать их функции без необходимости.
 
-### 10.4. Разные модели размещения
+### 10.4. Размещение и граница сетевой интеграции
 
-Компонент может быть:
-- встроенным в процесс Studio/Runtime;
-- запущенным как отдельный сервис на инфраструктуре PQnet;
-- установленным в отдельном контейнере;
-- размещённым на VPS владельца/пользователя;
-- предоставленным внешним SaaS/API;
-- распределённым между несколькими перечисленными средами.
+Модели делятся на две принципиально разные группы.
 
-Для каждого варианта определяются trust boundary, identity, network policy, ProjectScope, секреты, квоты, обновление и наблюдаемость. Внешнее размещение не отменяет проверок доступа. PQnet не получает автоматический доступ к удалённой машине: доступ предоставляется явно через отдельный агент или защищённый протокол и минимальные полномочия.
+**A. PQnet-hosted: код размещает и исполняет сама платформа.** Сюда относится backend/worker на Node.js/TypeScript, Python, Go или другом стеке, если процесс запускается на инфраструктуре PQnet. Такой компонент упаковывается в OCI image и исполняется в изолированном контейнерном пуле по ADR-006:
+- отдельные trust pools для доверенных, проверенных и недоверенных пакетов;
+- non-root, read-only filesystem, минимальные capabilities и seccomp/AppArmor либо эквивалент;
+- жёсткие лимиты CPU, RAM, PID, concurrency, queue depth и временного storage;
+- сетевой egress запрещён по умолчанию и разрешается только адресным allowlist;
+- запрет прямого доступа к БД Control Plane, host filesystem, Docker socket и runtime secrets;
+- доступ к данным, функциям и секретам только через scoped API/capabilities и короткоживущие credentials.
+
+**B. Externally hosted: код исполняется вне инфраструктуры PQnet.** Сюда относятся SaaS/API, внешние платформы, самостоятельные веб-приложения, сервисы на VPS владельца/пользователя и удалённые агенты. PQnet не упаковывает их в собственные контейнеры и не получает автоматический административный доступ к их хостам. Подключение выполняется по документированному сетевому контракту:
+- HTTPS/TLS; mTLS для service-to-service там, где это оправдано;
+- OAuth 2.0/OIDC или отдельные scoped API credentials;
+- HMAC-подпись webhook с проверкой timestamp/nonce и защитой от replay;
+- проверка ProjectScope на gateway boundary; scope формирует доверенная сторона PQnet и передаёт как проверяемое утверждение, а не принимает из непроверенного payload;
+- секреты только через Secret Store, endpoint allowlist и минимальные полномочия;
+- gateway timeouts/deadlines, rate/concurrency limits, payload limits, ограниченные retries только для идемпотентных операций, circuit breaker и аудит;
+- SSH/SFTP только для явно разрешённых административных операций с отдельными credentials и ограниченным доступом.
+
+Оба варианта могут входить в один функциональный модуль. Для каждой границы отдельно фиксируются владелец, identity, trust boundary, transport, ProjectScope, secrets, quotas, lifecycle и observability.
 
 ### 10.5. Взаимодействие модулей и проектов
 
