@@ -5,6 +5,7 @@ import { renderRegisteredPanel } from './panels/panelRenderers';
 import ExtensionStudioModal from './panels/ExtensionStudioModal';
 import LiveSiteCanvas from './studio/LiveSiteCanvas';
 import TopBar from './studio/TopBar';
+import DocumentationPage from './documentation/DocumentationPage';
 import { useCoreStore } from './core/store';
 
 export default function App() {
@@ -12,6 +13,7 @@ export default function App() {
   const toastMessage = useCoreStore((s) => s.toastMessage);
   const clearToast = useCoreStore((s) => s.clearToast);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [documentationOpen, setDocumentationOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -25,7 +27,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <TopBar onOpenExtensions={() => setExtensionsOpen(true)} />
+      <TopBar onOpenExtensions={() => setExtensionsOpen(true)} onOpenDocumentation={() => setDocumentationOpen(true)} />
       <UniversalPanelRenderer
         center={<LiveSiteCanvas />}
         renderPanel={(panel) =>
@@ -35,6 +37,7 @@ export default function App() {
         }
       />
       {extensionsOpen && <ExtensionStudioModal onClose={() => setExtensionsOpen(false)} />}
+      {documentationOpen && <DocumentationPage onClose={() => setDocumentationOpen(false)} />}
       {toastMessage && (
         <div className="toast" role="status">
           <Activity size={15} />
