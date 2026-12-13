@@ -20,7 +20,7 @@ const escapeHtml = (value: string) =>
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[char] ?? char);
 
-function prepareMarkdown(markdown: string) {
+function prepareMarkdown(markdown: string, documentIndex: number, allDocs: DocFile[]) {
   const rendered = marked.parse(markdown, { gfm: true, breaks: false }) as string;
   const parsed = new DOMParser().parseFromString(rendered, 'text/html');
   const used = new Set<string>();
@@ -30,7 +30,15 @@ function prepareMarkdown(markdown: string) {
     let suffix = 2;
     while (used.has(id)) id = `${base}-${suffix++}`;
     used.add(id);
-    heading.id = id;
+    heading.id = `doc-${documentIndex}-${id}`;
+  });
+  parsed.body.querySelectorAll('a[href]').forEach((anchor) => {
+    const href = anchor.getAttribute('href') || '';
+    const match = href.match(/(?:^|\\/)([^/#?]+\\.md)(?:#[^?]*)?$/i);
+    if (match) {
+      const targetIndex = allDocs.findIndex((doc) => doc.path.endsWith(`/${match[1]}`));
+      if (targetIndex >= 0) anchor.setAttribute('href', `#doc-${targetIndex}`);
+    }
   });
   return DOMPurify.sanitize(parsed.body.innerHTML, {
     USE_PROFILES: { html: true },
@@ -70,7 +78,7 @@ export default function DocumentationPage({ onClose }: DocumentationPageProps) {
     })
     .sort((a, b) => a.title.localeCompare(b.title, 'ru')),
   []);
-  const renderedDocs = useMemo(() => docs.map((doc) => prepareMarkdown(doc.markdown)), [docs]);
+  const renderedDocs = useMemo(() => docs.map((doc, index) => prepareMarkdown(doc.markdown, index, docs)), [docs]);
   const filteredDocs = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('ru');
     if (!normalized) return docs.map((doc, index) => ({ doc, index }));
