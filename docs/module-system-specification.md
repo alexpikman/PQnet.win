@@ -1,5 +1,7 @@
 # PQnet Module Standard — спецификация модульной платформы
 
+> Нормативные архитектурные решения: [Architecture Decision Records](./architecture-decisions.md). При расхождении с обзорными формулировками применяются принятые ADR.
+
 > Статус: проектируемый стандарт. Этот документ фиксирует целевую архитектуру модулей и отличает уже существующие механизмы PQnet от ещё не реализованных контрактов. Наличие пункта в спецификации не означает, что он уже реализован.
 
 ## 1. Цель и базовый принцип
@@ -61,10 +63,12 @@ Pipeline формирует dependency graph и manifest сборки. В бан
 - карту зависимостей;
 - отчёт Publish Gate и результат сборки.
 
-Поддерживаются стратегии:
-1. автономная статическая страница;
-2. HTML с общим подключаемым runtime;
-3. серверный runtime / server-rendered страница.
+Профиль сборки задаётся явно:
+1. **Static** — автономный HTML и assets; внутри артефакта исполняются только статические/браузерные функции. Серверные действия доступны только через явно объявленный внешний API с отдельной авторизацией и CORS.
+2. **Hybrid** — HTML с общим версионируемым PQnet Runtime/API; динамические данные и серверные функции выполняются на стороне платформы.
+3. **Server** — серверный Runtime, включая SSR и серверные модули.
+
+Каждый модуль объявляет минимальный профиль и capabilities для каждой функции. Если активируемая функция требует более высокий профиль, Publish Gate блокирует публикацию и сообщает причину. Администратор может отдельно подтвердить смену профиля сайта и полную пересборку. Молчаливое автоматическое повышение/понижение запрещено. Build Manifest обязан содержать выбранный профиль и точный состав артефакта.
 
 Tree-shaking и dependency pruning должны удалять неиспользуемые части, но не ломать динамические зависимости. Сборка воспроизводима по одному и тому же snapshot, конфигурации и версиям зависимостей.
 
@@ -73,18 +77,19 @@ Tree-shaking и dependency pruning должны удалять неисполь�
 Все операции Core и Module API должны выполняться в явном контексте проекта. Минимальный контекст:
 
 ```ts
-interface SiteContext {
+interface ProjectScope {
+  tenantId: string;
   projectId: string;
   siteId: string;
-  environment: 'development' | 'preview' | 'production';
+  environmentId: string;
   actorId: string;
   requestId: string;
 }
 ```
 
-Контекст передаётся явно или через проверяемый серверный request context, но не определяется из произвольного значения клиента без проверки. Для чтения/изменения сущностей, конфигурации, разрешений, событий, рендеринга, файлов, секретов и действий контекст обязателен.
+ProjectScope формируется и подписывается/выдаётся Control Plane или Module Host после проверки пользовательской сессии либо module token. Он не принимается как доверенный JSON от браузера или модуля. Module Runtime получает проверенный неизменяемый контекст на границе запроса и не имеет права подменять tenantId, projectId, siteId, environmentId или actorId. Принимающая сторона проверяет issuer, audience, срок действия и подпись/токен; requestId используется для корреляции и защиты от некорректного повторного исполнения.
 
-Каждый запрос проверяет, что actor имеет доступ к projectId/siteId, а модуль установлен и включён в этом проекте. Нельзя полагаться на фильтрацию только в UI. Ключи хранения и индексы должны включать tenant/project scope там, где данные принадлежат проекту.
+Контекст обязателен для чтения/изменения сущностей, конфигурации, разрешений, событий, рендеринга, файлов, секретов, сборки и действий. Каждый запрос проверяет доступ actor к tenant/project/site и то, что модуль установлен и включён в этом scope. Нельзя полагаться на фильтрацию только в UI. Ключи хранения и индексы включают tenant/project scope там, где данные принадлежат проекту. Модуль может запросить только делегированное действие в пределах исходного scope и выданных capabilities.
 
 ### 3.3. ModuleConfig на уровне проекта
 
@@ -137,6 +142,10 @@ UI-модуль не должен непреднамеренно ломать с
 - запрет произвольного inline script из недоверенных пакетов;
 - lifecycle mount/unmount и очистку обработчиков, подписок и ресурсов;
 - детерминированный порядок загрузки и разрешение конфликтов версий общих библиотек.
+
+Для серверных модулей применяется контейнерная изоляция по группам доверия: `trusted-core`, `verified-internal`, `untrusted-3rdparty`. Контейнеры работают без root, с read-only root filesystem, ограниченными Linux capabilities и seccomp/AppArmor (или эквивалентом), лимитами CPU, памяти, PID и временного диска. Прямой доступ к Control Plane DB, host filesystem и Docker socket запрещён. Сетевой egress закрыт по умолчанию и разрешается адресными allowlist-правилами.
+
+Host↔Runtime на одном хосте использует защищённый HTTP поверх Unix Domain Socket с peer identity и короткоживущим service token; между хостами используется mTLS. Каждый вызов имеет deadline и cancellation. Для каждого tenant/site/module вводятся независимые concurrency, queue-depth, request-rate и resource quotas, admission control, per-scope semaphores и circuit breakers, чтобы один зависший модуль не исчерпал общий пул. Для критичных нагрузок допускаются отдельные runtime pools.
 
 Для недоверенных UI-модулей должна быть предусмотрена более строгая изоляция (например, iframe sandbox с ограниченным message API). Shadow DOM сам по себе не является полноценной границей безопасности.
 
@@ -306,18 +315,24 @@ pqnet-module-example/
 
 ## 8. Приоритет реализации
 
-1. Зафиксировать Module Manifest, Module API, semver и capability model.
-2. Ввести SiteContext/ProjectScope и тесты изоляции проектов.
-3. Реализовать Module Host и lifecycle для доверенных модулей.
-4. Добавить ModuleConfig, secret references и server-side permission enforcement.
-5. Спроектировать Event Bus отдельно от журнала аудита.
-6. Реализовать module data ownership и миграции.
-7. Реализовать HTML slots, CSS/JS isolation и CSP.
-8. Реализовать Build / Export Pipeline и build manifest.
-9. Ввести runtime/build compatibility и атомарную пересборку/rollback.
-10. Добавить observability, quotas, timeouts и security tests.
-11. Подключить первый тестовый модуль, затем E-commerce и AI Integration.
+1. Зафиксировать Module Manifest, Module API, SemVer и capability model.
+2. Спроектировать единый серверный контракт tenant/project/site/environment, ProjectScope, Module API и Module Host до реализации Host.
+3. Ввести подписанный неизменяемый ProjectScope и тесты подмены контекста/межпроектной изоляции.
+4. Реализовать Module Host и lifecycle для доверенных модулей.
+5. Добавить ModuleConfig, secret references и server-side permission enforcement.
+6. Спроектировать Event Bus отдельно от журнала аудита.
+7. Реализовать module data ownership и миграции.
+8. Реализовать HTML slots, CSS/JS isolation и CSP.
+9. Реализовать Static/Hybrid/Server Build Pipeline, Publish Gate и build manifest.
+10. Ввести runtime/build compatibility и атомарную пересборку/rollback.
+11. Добавить observability, tenant/site quotas, deadlines, container isolation и security tests.
+12. Сделать обязательными CI unit/contract/migration/security checks.
+13. Подключить первый тестовый модуль, затем E-commerce и AI Integration.
 
-## 9. Критерий готовности стандарта
+## 9. Нормативные решения
+
+Семь архитектурных контрактов и три уточнения безопасности/эксплуатации нормативно закреплены в [Architecture Decision Records](./architecture-decisions.md): подписанный ProjectScope, совместное проектирование серверной модели и Module Host, профили Static/Hybrid/Server с запретом молчаливого переключения, разделение структурных и доменных Entity, единый источник истины, контейнерные группы доверия с защищённым транспортом и per-tenant/site лимитами, обязательные CI/contract checks.
+
+## 10. Критерий готовности стандарта
 
 Стандарт считается проверенным не после написания документа, а когда два независимых тестовых модуля подключаются без изменения Core под каждый из них, работают только в разрешённом project scope, проходят контрактные проверки, могут быть обновлены/отключены без потери данных, а их HTML/server части корректно собираются и выполняются в заявленной модели безопасности.
