@@ -48,10 +48,10 @@ function prepareMarkdown(markdown: string, documentIndex: number, allDocs: DocFi
 
 function makeStandaloneHtml(docs: DocFile[], rendered: string[]) {
   const toc = docs.map((doc, index) =>
-    `<li><a href="#doc-${index}">${escapeHtml(doc.title)}</a></li>`,
+    `<li><a href="#documentation-${index}">${escapeHtml(doc.title)}</a></li>`,
   ).join('');
   const sections = docs.map((doc, index) =>
-    `<section class="doc-section" id="doc-${index}"><div class="doc-kicker">PQNET DOCUMENTATION · ${String(index + 1).padStart(2, '0')}</div><h1>${escapeHtml(doc.title)}</h1>${rendered[index]}</section>`,
+    `<section class="doc-section" id="documentation-${index}"><div class="doc-kicker">PQNET DOCUMENTATION · ${String(index + 1).padStart(2, '0')}</div><h1>${escapeHtml(doc.title)}</h1>${rendered[index]}</section>`,
   ).join('<hr class="doc-divider">');
   return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PQnet Documentation</title>
